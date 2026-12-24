@@ -19,14 +19,11 @@ export default function OpportunityDiscoveryPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <span className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-            Part 3 • Opportunity Discovery
-          </span>
-          <h1 className="mt-1 text-2xl font-bold text-white">
+          <h1 className="text-2xl font-bold text-white">
             What should I pursue? — Ranked Opportunities
           </h1>
-          <p className="text-sm text-slate-400">
-            Scored via S = Σ(Wᵢ · Rᵢ) / 5 across Pain Severity (25), Demand (20), WTP (20), Regulatory (15), Gap (10), Feasibility (10).
+          <p className="mt-1 text-sm text-slate-400">
+            Scored via S = Σ(Wᵢ · Rᵢ) / 5 across Pain Severity, Market Demand, Willingness to Pay, Regulatory Urgency, Competition Gap, and Feasibility.
           </p>
         </div>
 

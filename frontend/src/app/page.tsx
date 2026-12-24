@@ -22,19 +22,24 @@ export default function WhatIsHappeningPage() {
   const [topOpps, setTopOpps] = useState<OpportunityItem[]>([]);
   const [search, setSearch] = useState("");
   const [sourceType, setSourceType] = useState("");
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    rpc.getOverview().then((res) => {
-      setOverview(res);
-      setDocs(res.recent_documents);
-    });
-    rpc.listOpportunities().then((res) => setTopOpps(res.opportunities.slice(0, 2)));
+    rpc.getOverview()
+      .then((res) => {
+        setOverview(res);
+        setDocs(res.recent_documents);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Backend not connected"));
+    rpc.listOpportunities()
+      .then((res) => setTopOpps(res.opportunities.slice(0, 2)))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
-    rpc.listDocuments({ search, source_type: sourceType, limit: 40 }).then((res) => {
-      setDocs(res.documents);
-    });
+    rpc.listDocuments({ search, source_type: sourceType, limit: 40 })
+      .then((res) => setDocs(res.documents))
+      .catch(() => {});
   }, [search, sourceType]);
 
   const trendOption: echarts.EChartsOption = useMemo(() => {
@@ -148,21 +153,17 @@ export default function WhatIsHappeningPage() {
       {/* Header Row */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-              Part 1 • Intelligence Overview
-            </span>
-            {overview?.is_preview && (
-              <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[10px] font-medium text-sky-300">
-                Preview Dataset (Connect Neon for Live Sync)
-              </span>
-            )}
-          </div>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+          <h1 className="text-2xl font-bold tracking-tight text-white">
             What is happening? — Research Library &amp; Emerging Trends
           </h1>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-300">
+          Backend offline ({error}). Start the Go server on port 8080 connected to Neon to load live data.
+        </div>
+      )}
 
       {/* KPI Strip with Sparklines (NeuroSphere + RiskLattice hybrid) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

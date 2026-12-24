@@ -1,35 +1,21 @@
-import {
-  MOCK_OPPORTUNITIES,
-  MOCK_OVERVIEW,
-  MOCK_PAIN_POINTS,
-  MOCK_PAIN_RESPONSE,
-} from "./mockData";
-
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 
 async function callConnect<TReq, TRes>(method: string, body: TReq): Promise<TRes> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
-  try {
-    const res = await fetch(`${API_BASE}/intelligence.v1.IntelligenceService/${method}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Connect-Protocol-Version": "1",
-      },
-      body: JSON.stringify(body),
-      cache: "no-store",
-      signal: controller.signal,
-    });
+  const res = await fetch(`${API_BASE}/intelligence.v1.IntelligenceService/${method}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Connect-Protocol-Version": "1",
+    },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`RPC ${method} failed (${res.status}): ${errText}`);
-    }
-    return (await res.json()) as TRes;
-  } finally {
-    clearTimeout(timeout);
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`RPC ${method} failed (${res.status}): ${errText}`);
   }
+  return (await res.json()) as TRes;
 }
 
 export interface OverviewKPIs {
@@ -69,7 +55,6 @@ export interface GetOverviewResponse {
   trends: MonthlyTrendPoint[];
   heatmap: HeatmapCell[];
   recent_documents: DocumentItem[];
-  is_preview?: boolean;
 }
 
 export interface PainPointItem {
@@ -106,7 +91,6 @@ export interface CostCenterStat {
 export interface ListPainPointsResponse {
   pain_points: PainPointItem[];
   cost_center_stats: CostCenterStat[];
-  is_preview?: boolean;
 }
 
 export interface FactorBreakdown {
@@ -139,79 +123,26 @@ export interface OpportunityItem {
 }
 
 export const rpc = {
-  getOverview: async (industry = ""): Promise<GetOverviewResponse> => {
-    try {
-      const live = await callConnect<{ industry: string }, GetOverviewResponse>("GetOverview", { industry });
-      if (live.kpis.total_documents === 0) {
-        return { ...MOCK_OVERVIEW, is_preview: true };
-      }
-      return { ...live, is_preview: false };
-    } catch {
-      return { ...MOCK_OVERVIEW, is_preview: true };
-    }
-  },
+  getOverview: (industry = "") =>
+    callConnect<{ industry: string }, GetOverviewResponse>("GetOverview", { industry }),
 
-  listDocuments: async (params: { search?: string; source_type?: string; industry?: string; limit?: number } = {}) => {
-    try {
-      const live = await callConnect<typeof params, { documents: DocumentItem[] }>("ListDocuments", params);
-      if (live.documents.length > 0) return live;
-    } catch {
-      // fallback to filtered preview data
-    }
-    const q = (params.search || "").toLowerCase();
-    const docs = MOCK_OVERVIEW.recent_documents.filter((d) => {
-      const matchQ = !q || d.title.toLowerCase().includes(q) || d.source_name.toLowerCase().includes(q);
-      const matchType = !params.source_type || d.source_type === params.source_type;
-      return matchQ && matchType;
-    });
-    return { documents: docs };
-  },
+  listDocuments: (params: { search?: string; source_type?: string; industry?: string; limit?: number } = {}) =>
+    callConnect<typeof params, { documents: DocumentItem[] }>("ListDocuments", params),
 
-  listPainPoints: async (params: { industry?: string; urgency_level?: string; search?: string } = {}): Promise<ListPainPointsResponse> => {
-    try {
-      const live = await callConnect<typeof params, ListPainPointsResponse>("ListPainPoints", params);
-      if (live.pain_points.length > 0) return { ...live, is_preview: false };
-    } catch {
-      // fallback to filtered preview data
-    }
-    const q = (params.search || "").toLowerCase();
-    const filtered = MOCK_PAIN_POINTS.filter((p) => {
-      const matchQ = !q || p.pain_point.toLowerCase().includes(q) || p.cost_center.toLowerCase().includes(q);
-      const matchUrg = !params.urgency_level || p.urgency_level === params.urgency_level;
-      return matchQ && matchUrg;
-    });
-    return { ...MOCK_PAIN_RESPONSE, pain_points: filtered, is_preview: true };
-  },
+  listPainPoints: (params: { industry?: string; urgency_level?: string; search?: string } = {}) =>
+    callConnect<typeof params, ListPainPointsResponse>("ListPainPoints", params),
 
-  listOpportunities: async (params: { industry?: string; min_score?: number } = {}) => {
-    try {
-      const live = await callConnect<typeof params, { opportunities: OpportunityItem[] }>("ListOpportunities", {
-        industry: params.industry ?? "",
-        min_score: params.min_score ?? 0,
-      });
-      if (live.opportunities.length > 0) return { ...live, is_preview: false };
-    } catch {
-      // fallback
-    }
-    const min = params.min_score ?? 0;
-    return {
-      opportunities: MOCK_OPPORTUNITIES.filter((o) => o.opportunity_score >= min),
-      is_preview: true,
-    };
-  },
+  listOpportunities: (params: { industry?: string; min_score?: number } = {}) =>
+    callConnect<typeof params, { opportunities: OpportunityItem[] }>("ListOpportunities", {
+      industry: params.industry ?? "",
+      min_score: params.min_score ?? 0,
+    }),
 
-  getOpportunityDetail: async (id: number) => {
-    try {
-      return await callConnect<{ id: number }, { opportunity: OpportunityItem; evidence: PainPointItem[] }>(
-        "GetOpportunityDetail",
-        { id }
-      );
-    } catch {
-      const opp = MOCK_OPPORTUNITIES.find((o) => o.id === id) || MOCK_OPPORTUNITIES[0];
-      const ev = MOCK_PAIN_POINTS.filter((p) => p.industry === opp.industry);
-      return { opportunity: opp, evidence: ev };
-    }
-  },
+  getOpportunityDetail: (id: number) =>
+    callConnect<{ id: number }, { opportunity: OpportunityItem; evidence: PainPointItem[] }>(
+      "GetOpportunityDetail",
+      { id }
+    ),
 
   triggerCrawl: (force = false) =>
     callConnect<{ force: boolean }, { status: string; sources_checked: number; new_documents: number; new_pain_points: number; message: string }>(

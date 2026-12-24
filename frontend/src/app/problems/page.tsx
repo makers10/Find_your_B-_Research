@@ -12,17 +12,18 @@ export default function WhatProblemsMatterPage() {
   const [urgency, setUrgency] = useState("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<PainPointItem | null>(null);
-  const [isPreview, setIsPreview] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    rpc.listPainPoints({ urgency_level: urgency, search }).then((res) => {
-      setPainPoints(res.pain_points);
-      setStats(res.cost_center_stats);
-      setIsPreview(Boolean(res.is_preview));
-      if (res.pain_points.length > 0) {
-        setSelected((prev) => prev ?? res.pain_points[0]);
-      }
-    });
+    rpc.listPainPoints({ urgency_level: urgency, search })
+      .then((res) => {
+        setPainPoints(res.pain_points);
+        setStats(res.cost_center_stats);
+        if (res.pain_points.length > 0) {
+          setSelected((prev) => prev ?? res.pain_points[0]);
+        }
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Backend not connected"));
   }, [urgency, search]);
 
   const periodBarOption: echarts.EChartsOption = useMemo(() => {
@@ -102,20 +103,16 @@ export default function WhatProblemsMatterPage() {
   return (
     <div className="space-y-6">
       <div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-            Part 2 • Pain Point &amp; Cost Center Explorer
-          </span>
-          {isPreview && (
-            <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[10px] font-medium text-sky-300">
-              Preview Dataset
-            </span>
-          )}
-        </div>
-        <h1 className="mt-1 text-2xl font-bold text-white">
+        <h1 className="text-2xl font-bold text-white">
           What problems matter? — Cost Centers &amp; Regulatory Triggers
         </h1>
       </div>
+
+      {error && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-300">
+          Backend offline ({error}). Start the Go server on port 8080 connected to Neon to load live data.
+        </div>
+      )}
 
       {/* LXIUM 3-Zone Urgency Status Bar */}
       <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5">

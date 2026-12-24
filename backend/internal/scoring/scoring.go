@@ -43,6 +43,21 @@ func (f Factors) Clamp() Factors {
 	}
 }
 
+// ApplyEvidenceCaps prevents LLM score inflation when hard evidence is missing.
+func (f Factors) ApplyEvidenceCaps(sourceCount int, hasHardStat, hasRegTrigger bool) Factors {
+	c := f.Clamp()
+	if !hasHardStat && c.R1PainSeverity > 3.0 {
+		c.R1PainSeverity = 3.0
+	}
+	if sourceCount < 2 && c.R2MarketDemand > 3.0 {
+		c.R2MarketDemand = 3.0
+	}
+	if !hasRegTrigger && c.R4RegulatoryUrgency > 2.0 {
+		c.R4RegulatoryUrgency = 2.0
+	}
+	return c
+}
+
 // Calculate computes S = (sum_{i=1..6} W_i * R_i) / 5 on a 0..100 scale.
 func (f Factors) Calculate() float64 {
 	c := f.Clamp()

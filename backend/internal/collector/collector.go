@@ -77,7 +77,7 @@ func New(pool *pgxpool.Pool, aiClient *ai.Client, requestDelayMS int, contactEma
 		aiClient:     aiClient,
 		httpClient:   &http.Client{Timeout: 30 * time.Second},
 		requestDelay: time.Duration(requestDelayMS) * time.Millisecond,
-		userAgent:    fmt.Sprintf("SignalPulseResearchBot/1.0 (+mailto:%s)", contactEmail),
+		userAgent:    fmt.Sprintf("ResearchIntelBot/1.0 (+mailto:%s)", contactEmail),
 	}
 }
 
@@ -225,8 +225,13 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 
 	newReports := 0
 	newAnalyses := 0
+	const maxAnalysesPerRun = 20
 
 	for _, item := range links {
+		if newAnalyses >= maxAnalysesPerRun {
+			log.Printf("[collector] reached maxAnalysesPerRun (%d) for token budget protection", maxAnalysesPerRun)
+			break
+		}
 		if s.RespectRobots {
 			if allowed, _ := c.checkRobots(ctx, s.BaseURL, item.URL); !allowed {
 				continue
@@ -271,6 +276,15 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 		if err != nil || len(strings.TrimSpace(text)) < 200 {
 			text = item.Snippet
 			_ = code
+		}
+		if isPaywalled(text) {
+			log.Printf("[paywall] %s appears gated/paywalled, skipping LLM analysis", item.URL)
+			_, _ = c.pool.Exec(ctx, `
+				INSERT INTO research_reports (source_id, title, url, url_hash, published_at, industry, doc_type, status)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, 'triaged_out')
+				ON CONFLICT (url_hash) DO NOTHING`,
+				s.ID, item.Title, item.URL, urlHash, item.PublishedAt, triage.Industry, triage.DocType)
+			continue
 		}
 
 		contentHash := sha256Hex(text)
@@ -344,6 +358,16 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 		}
 
 		if analysis.Opportunity != nil && len(insertedIDs) > 0 {
+			hasStat, hasReg := false, false
+			for _, pp := range analysis.PainPoints {
+				if strings.TrimSpace(pp.HardStat) != "" {
+					hasStat = true
+				}
+				if strings.TrimSpace(pp.RegulatoryTrigger) != "" {
+					hasReg = true
+				}
+			}
+			analysis.Opportunity.Factors = analysis.Opportunity.Factors.ApplyEvidenceCaps(1, hasStat, hasReg)
 			c.upsertOpportunity(ctx, analysis.Opportunity, insertedIDs)
 		}
 
@@ -661,6 +685,26 @@ func extractWithPDFToText(ctx context.Context, pdfBytes []byte) (string, error) 
 		return "", err
 	}
 	return string(out), nil
+}
+
+func isPaywalled(text string) bool {
+	if len(text) > 2500 {
+		return false
+	}
+	lower := strings.ToLower(text)
+	markers := []string{
+		"subscribe to continue",
+		"sign in to read",
+		"create a free account to",
+		"already a subscriber",
+		"register to download",
+	}
+	for _, m := range markers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeURL(raw string) string {

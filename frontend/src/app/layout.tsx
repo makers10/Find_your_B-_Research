@@ -3,7 +3,7 @@ import "./globals.css";
 import { AppShell } from "@/components/Navbar";
 
 export const metadata: Metadata = {
-  title: "SignalPulse | Research & Opportunity Intelligence",
+  title: "B$ Research | Opportunity Intelligence",
   description: "Automated consulting & regulatory intelligence platform",
 };
 

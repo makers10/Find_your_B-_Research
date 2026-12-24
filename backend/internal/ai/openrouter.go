@@ -182,8 +182,9 @@ Mark relevant=true ONLY if the item likely contains concrete business pain point
 
 // ExtractSignals performs Stage 2 evidence extraction and R1..R6 scoring.
 func (c *Client) ExtractSignals(ctx context.Context, sourceName, title, url, text string) (*AnalysisResult, error) {
+	// Smart head+tail window: keep executive summary (12k) + annexures/deadlines (6k) within token limits.
 	if len(text) > 18000 {
-		text = text[:18000]
+		text = text[:12000] + "\n\n...[middle section omitted for token limit]...\n\n" + text[len(text)-6000:]
 	}
 
 	sys := `You are an evidence-driven Market & Regulatory Opportunity Analyst.
