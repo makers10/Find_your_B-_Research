@@ -87,7 +87,7 @@ func (c *Collector) politeSleep(ctx context.Context, delaySeconds int) {
 		d = policyDelay
 	}
 	// 10-15s guideline: add 0..3s jitter
-	jitter := time.Duration(rand.Intn(3000)) * time.Millisecond
+	jitter := time.Duration(rand.Intn(4000)) * time.Millisecond
 	select {
 	case <-ctx.Done():
 	case <-time.After(d + jitter):
