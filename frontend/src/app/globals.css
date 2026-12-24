@@ -1,10 +1,11 @@
 @import "tailwindcss";
 
 :root {
-  --bg-main: #0b0e14;
-  --bg-card: #121722;
-  --bg-card-hover: #181f2e;
-  --border-subtle: #222b3d;
+  --bg-main: #090b10;
+  --bg-sidebar: #0d111a;
+  --bg-card: #121723;
+  --bg-card-elevated: #171e2e;
+  --border-subtle: #1f2738;
   --accent-amber: #f59e0b;
   --accent-emerald: #10b981;
 }
@@ -13,4 +14,16 @@ body {
   background-color: var(--bg-main);
   color: #e5e7eb;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #090b10;
+}
+::-webkit-scrollbar-thumb {
+  background: #232c3f;
+  border-radius: 999px;
 }
