@@ -1,0 +1,169 @@
+syntax = "proto3";
+
+package intelligence.v1;
+
+option go_package = "research-intel/backend/internal/rpc;rpc";
+
+service IntelligenceService {
+  rpc GetOverview(GetOverviewRequest) returns (GetOverviewResponse);
+  rpc ListDocuments(ListDocumentsRequest) returns (ListDocumentsResponse);
+  rpc ListPainPoints(ListPainPointsRequest) returns (ListPainPointsResponse);
+  rpc ListOpportunities(ListOpportunitiesRequest) returns (ListOpportunitiesResponse);
+  rpc GetOpportunityDetail(GetOpportunityDetailRequest) returns (GetOpportunityDetailResponse);
+  rpc TriggerCrawl(TriggerCrawlRequest) returns (TriggerCrawlResponse);
+}
+
+message GetOverviewRequest {
+  string industry = 1;
+}
+
+message OverviewKPIs {
+  int64 total_documents = 1;
+  int64 active_sources = 2;
+  int64 regulatory_alerts = 3;
+  int64 active_opportunities = 4;
+  double avg_opportunity_score = 5;
+}
+
+message MonthlyTrendPoint {
+  string month = 1;
+  string industry = 2;
+  int64 count = 3;
+}
+
+message HeatmapCell {
+  string industry = 1;
+  string month = 2;
+  int64 intensity = 3;
+}
+
+message DocumentItem {
+  int64 id = 1;
+  string source_name = 2;
+  string source_type = 3;
+  string title = 4;
+  string url = 5;
+  string published_at = 6;
+  string industry = 7;
+  string doc_type = 8;
+  string status = 9;
+}
+
+message GetOverviewResponse {
+  OverviewKPIs kpis = 1;
+  repeated MonthlyTrendPoint trends = 2;
+  repeated HeatmapCell heatmap = 3;
+  repeated DocumentItem recent_documents = 4;
+}
+
+message ListDocumentsRequest {
+  string search = 1;
+  string source_type = 2;
+  string industry = 3;
+  int32 limit = 4;
+}
+
+message ListDocumentsResponse {
+  repeated DocumentItem documents = 1;
+}
+
+message ListPainPointsRequest {
+  string industry = 1;
+  string urgency_level = 2;
+  string search = 3;
+}
+
+message PainPointItem {
+  int64 id = 1;
+  int64 document_id = 2;
+  string source_name = 3;
+  string document_title = 4;
+  string document_url = 5;
+  string industry = 6;
+  string buyer_persona = 7;
+  string pain_point = 8;
+  string cost_center = 9;
+  string hard_stat = 10;
+  string regulatory_trigger = 11;
+  string regulatory_jurisdiction = 12;
+  string regulatory_deadline = 13;
+  string urgency_level = 14;
+  string evidence_quote = 15;
+  string page_section = 16;
+  string claim_type = 17;
+  string created_at = 18;
+}
+
+message CostCenterStat {
+  string cost_center = 1;
+  int64 current_count = 2;
+  int64 previous_count = 3;
+  double growth_pct = 4;
+  int64 critical_count = 5;
+  int64 watch_count = 6;
+  int64 low_count = 7;
+}
+
+message ListPainPointsResponse {
+  repeated PainPointItem pain_points = 1;
+  repeated CostCenterStat cost_center_stats = 2;
+}
+
+message ListOpportunitiesRequest {
+  string industry = 1;
+  double min_score = 2;
+}
+
+message FactorBreakdown {
+  double r1_pain_severity = 1;
+  double r2_market_demand = 2;
+  double r3_willingness_to_pay = 3;
+  double r4_regulatory_urgency = 4;
+  double r5_competition_gap = 5;
+  double r6_feasibility = 6;
+}
+
+message OpportunityItem {
+  int64 id = 1;
+  string title = 2;
+  string summary = 3;
+  string bottom_line = 4;
+  string industry = 5;
+  string target_customer = 6;
+  string potential_solution = 7;
+  string business_model = 8;
+  string market_size_note = 9;
+  string competition_gap_note = 10;
+  repeated string blind_spots = 11;
+  FactorBreakdown factors = 12;
+  double opportunity_score = 13;
+  string evidence_confidence = 14;
+  int32 source_count = 15;
+  string status = 16;
+  string updated_at = 17;
+}
+
+message ListOpportunitiesResponse {
+  repeated OpportunityItem opportunities = 1;
+}
+
+message GetOpportunityDetailRequest {
+  int64 id = 1;
+}
+
+message GetOpportunityDetailResponse {
+  OpportunityItem opportunity = 1;
+  repeated PainPointItem evidence = 2;
+}
+
+message TriggerCrawlRequest {
+  bool force = 1;
+}
+
+message TriggerCrawlResponse {
+  string status = 1;
+  int32 sources_checked = 2;
+  int32 new_documents = 3;
+  int32 new_pain_points = 4;
+  string message = 5;
+}

@@ -1,0 +1,104 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/h2c"
+
+	"research-intel/backend/internal/ai"
+	"research-intel/backend/internal/collector"
+	"research-intel/backend/internal/config"
+	"research-intel/backend/internal/db"
+	"research-intel/backend/internal/rpc"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	cfg := config.Load()
+
+	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("Neon connection failed: %v", err)
+	}
+	defer pool.Close()
+
+	if err := db.RunMigrations(ctx, pool); err != nil {
+		log.Fatalf("Migrations failed: %v", err)
+	}
+	log.Println("[db] Connected to Neon Postgres and verified 6-table schema")
+
+	_, _ = pool.Exec(ctx, `UPDATE sources SET crawl_interval_hours = $1`, cfg.CrawlIntervalHours)
+
+	aiClient := ai.NewClient(
+		cfg.OpenRouterAPIKey,
+		cfg.OpenRouterModelTriage,
+		cfg.OpenRouterModelAnalyst,
+		cfg.OpenRouterEmbeddingModel,
+	)
+	col := collector.New(pool, aiClient, cfg.RequestDelayMS, cfg.CrawlerContactEmail)
+
+	// Polite background scheduler: checks every 1 hour which sources have passed their 6h/24h cooldown.
+	go func() {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				summary, err := col.RunDueSources(ctx, false)
+				if err != nil {
+					log.Printf("[scheduler] error: %v", err)
+					continue
+				}
+				if summary.SourcesChecked > 0 {
+					log.Printf("[scheduler] checked=%d new_reports=%d new_analyses=%d",
+						summary.SourcesChecked, summary.NewDocuments, summary.NewPainPoints)
+				}
+			}
+		}
+	}()
+
+	r := chi.NewRouter()
+	r.Use(middleware.Logger)
+	r.Use(middleware.Recoverer)
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000"},
+		AllowedMethods:   []string{"GET", "POST", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Connect-Protocol-Version", "Connect-Timeout-Ms"},
+		AllowCredentials: true,
+		MaxAge:           300,
+	}))
+
+	svc := rpc.NewService(pool, col)
+	svc.Mount(r)
+
+	srv := &http.Server{
+		Addr:    ":" + cfg.Port,
+		Handler: h2c.NewHandler(r, &http2.Server{}),
+	}
+
+	go func() {
+		log.Printf("[server] Go + chi + ConnectRPC listening on http://localhost:%s (interval=%dh, delay=%dms)",
+			cfg.Port, cfg.CrawlIntervalHours, cfg.RequestDelayMS)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("server error: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+}

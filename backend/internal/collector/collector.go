@@ -1,0 +1,726 @@
+package collector
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math/rand"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/PuerkitoBio/goquery"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mmcdole/gofeed"
+
+	"research-intel/backend/internal/ai"
+)
+
+var (
+	errNotModified  = errors.New("not modified (304)")
+	errRateLimited  = errors.New("rate limited (429)")
+	errForbidden    = errors.New("forbidden (403)")
+	errRobotsDenied = errors.New("disallowed by robots.txt")
+)
+
+type SourceWithPolicy struct {
+	ID                 int64
+	Name               string
+	Slug               string
+	Domain             string
+	SourceType         string
+	FetchMode          string
+	FeedURL            string
+	BaseURL            string
+	CrawlIntervalHours int
+	LastCrawledAt      *time.Time
+
+	CrawlDelaySeconds int
+	RespectRobots     bool
+	ETag              string
+	LastModified      string
+	PausedUntil       *time.Time
+	BlockedReason     string
+}
+
+type CrawlSummary struct {
+	SourcesChecked int
+	NewDocuments   int
+	NewPainPoints  int
+	SkippedReason  string
+}
+
+type Collector struct {
+	pool         *pgxpool.Pool
+	aiClient     *ai.Client
+	httpClient   *http.Client
+	requestDelay time.Duration
+	userAgent    string
+}
+
+func New(pool *pgxpool.Pool, aiClient *ai.Client, requestDelayMS int, contactEmail string) *Collector {
+	if requestDelayMS < 10000 {
+		requestDelayMS = 10000
+	}
+	return &Collector{
+		pool:         pool,
+		aiClient:     aiClient,
+		httpClient:   &http.Client{Timeout: 30 * time.Second},
+		requestDelay: time.Duration(requestDelayMS) * time.Millisecond,
+		userAgent:    fmt.Sprintf("SignalPulseResearchBot/1.0 (+mailto:%s)", contactEmail),
+	}
+}
+
+func (c *Collector) politeSleep(ctx context.Context, delaySeconds int) {
+	d := c.requestDelay
+	if policyDelay := time.Duration(delaySeconds) * time.Second; policyDelay > d {
+		d = policyDelay
+	}
+	// 10-15s guideline: add 0..3s jitter
+	jitter := time.Duration(rand.Intn(3000)) * time.Millisecond
+	select {
+	case <-ctx.Done():
+	case <-time.After(d + jitter):
+	}
+}
+
+// RunDueSources crawls active sources whose cooldown and 429/403 policies allow access.
+func (c *Collector) RunDueSources(ctx context.Context, force bool) (*CrawlSummary, error) {
+	rows, err := c.pool.Query(ctx, `
+		SELECT s.id, s.name, s.slug, s.domain, s.source_type, s.fetch_mode, s.feed_url, s.base_url,
+		       s.crawl_interval_hours, s.last_crawled_at,
+		       COALESCE(p.crawl_delay_seconds, 12), COALESCE(p.respect_robots, TRUE),
+		       COALESCE(p.etag, ''), COALESCE(p.last_modified, ''), p.paused_until, COALESCE(p.blocked_reason, '')
+		FROM sources s
+		LEFT JOIN source_policies p ON p.source_id = s.id
+		WHERE s.is_active = TRUE
+		ORDER BY s.id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var sources []SourceWithPolicy
+	for rows.Next() {
+		var s SourceWithPolicy
+		if err := rows.Scan(
+			&s.ID, &s.Name, &s.Slug, &s.Domain, &s.SourceType, &s.FetchMode, &s.FeedURL, &s.BaseURL,
+			&s.CrawlIntervalHours, &s.LastCrawledAt,
+			&s.CrawlDelaySeconds, &s.RespectRobots, &s.ETag, &s.LastModified, &s.PausedUntil, &s.BlockedReason,
+		); err != nil {
+			return nil, err
+		}
+		sources = append(sources, s)
+	}
+
+	summary := &CrawlSummary{}
+	now := time.Now()
+
+	for _, s := range sources {
+		// Respect permanent 403 block or 429 Retry-After pause
+		if s.BlockedReason != "" {
+			continue
+		}
+		if s.PausedUntil != nil && now.Before(*s.PausedUntil) {
+			continue
+		}
+		if !force && s.LastCrawledAt != nil {
+			nextDue := s.LastCrawledAt.Add(time.Duration(s.CrawlIntervalHours) * time.Hour)
+			if now.Before(nextDue) {
+				continue
+			}
+		}
+
+		summary.SourcesChecked++
+		docs, analyses := c.crawlSource(ctx, s)
+		summary.NewDocuments += docs
+		summary.NewPainPoints += analyses
+
+		_, _ = c.pool.Exec(ctx, `UPDATE sources SET last_crawled_at = NOW() WHERE id = $1`, s.ID)
+	}
+
+	if summary.SourcesChecked == 0 && !force {
+		summary.SkippedReason = "All active sources are within their 6h/24h cooldown or paused by policy"
+	}
+	return summary, nil
+}
+
+type discoveredLink struct {
+	Title       string
+	URL         string
+	Snippet     string
+	PublishedAt time.Time
+}
+
+func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, int) {
+	startedAt := time.Now()
+	var historyID int64
+	_ = c.pool.QueryRow(ctx, `
+		INSERT INTO crawl_history (source_id, status, started_at)
+		VALUES ($1, 'success', $2) RETURNING id`, s.ID, startedAt).Scan(&historyID)
+
+	finishHistory := func(status string, httpCode int, newDocs, newAnalyses int, errMsg string) {
+		if historyID == 0 {
+			return
+		}
+		_, _ = c.pool.Exec(ctx, `
+			UPDATE crawl_history
+			SET status = $1, http_status = $2, new_reports_found = $3, new_analyses_created = $4,
+			    error_message = $5, finished_at = NOW()
+			WHERE id = $6`,
+			status, httpCode, newDocs, newAnalyses, errMsg, historyID)
+	}
+
+	// 1. Always check robots.txt first
+	effectiveDelay := s.CrawlDelaySeconds
+	if s.RespectRobots {
+		allowed, robotsDelay := c.checkRobots(ctx, s.BaseURL, s.FeedURL)
+		if !allowed {
+			log.Printf("[robots] %s disallowed %s", s.Name, s.FeedURL)
+			finishHistory("blocked_robots", 0, 0, 0, errRobotsDenied.Error())
+			return 0, 0
+		}
+		if robotsDelay > effectiveDelay {
+			effectiveDelay = robotsDelay
+		}
+	}
+
+	// 2. Discover links using conditional HTTP (ETag / Last-Modified)
+	var links []discoveredLink
+	var httpStatus int
+	var err error
+	if s.FetchMode == "rss" {
+		links, httpStatus, err = c.discoverRSS(ctx, s)
+	} else {
+		links, httpStatus, err = c.discoverHTML(ctx, s)
+	}
+
+	if err != nil {
+		switch {
+		case errors.Is(err, errNotModified):
+			finishHistory("not_modified", http.StatusNotModified, 0, 0, "")
+		case errors.Is(err, errRateLimited):
+			finishHistory("rate_limited", http.StatusTooManyRequests, 0, 0, err.Error())
+		case errors.Is(err, errForbidden):
+			finishHistory("forbidden", http.StatusForbidden, 0, 0, err.Error())
+		default:
+			finishHistory("failed", httpStatus, 0, 0, err.Error())
+		}
+		return 0, 0
+	}
+
+	if len(links) > 10 {
+		links = links[:10]
+	}
+
+	newReports := 0
+	newAnalyses := 0
+
+	for _, item := range links {
+		if s.RespectRobots {
+			if allowed, _ := c.checkRobots(ctx, s.BaseURL, item.URL); !allowed {
+				continue
+			}
+		}
+
+		urlHash := sha256Hex(normalizeURL(item.URL))
+		var exists bool
+		_ = c.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM research_reports WHERE url_hash = $1)`, urlHash).Scan(&exists)
+		if exists {
+			continue
+		}
+
+		// Stage 1: Cheap Triage
+		triage, err := c.aiClient.TriageDocument(ctx, s.Name, item.Title, item.Snippet)
+		if err != nil {
+			log.Printf("[triage] %s skipped: %v", item.Title, err)
+			continue
+		}
+
+		if !triage.Relevant {
+			_, _ = c.pool.Exec(ctx, `
+				INSERT INTO research_reports (source_id, title, url, url_hash, published_at, industry, doc_type, status)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, 'triaged_out')
+				ON CONFLICT (url_hash) DO NOTHING`,
+				s.ID, item.Title, item.URL, urlHash, item.PublishedAt, triage.Industry, triage.DocType)
+			newReports++
+			continue
+		}
+
+		// Enforce 10-15s polite delay before fetching full report
+		c.politeSleep(ctx, effectiveDelay)
+		text, repETag, repLastMod, code, err := c.fetchAndExtractText(ctx, s.ID, item.URL)
+		if errors.Is(err, errRateLimited) {
+			finishHistory("rate_limited", http.StatusTooManyRequests, newReports, newAnalyses, err.Error())
+			return newReports, newAnalyses
+		}
+		if errors.Is(err, errForbidden) {
+			finishHistory("forbidden", http.StatusForbidden, newReports, newAnalyses, err.Error())
+			return newReports, newAnalyses
+		}
+		if err != nil || len(strings.TrimSpace(text)) < 200 {
+			text = item.Snippet
+			_ = code
+		}
+
+		contentHash := sha256Hex(text)
+		var dupContent bool
+		_ = c.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM research_reports WHERE content_hash = $1)`, contentHash).Scan(&dupContent)
+		if dupContent {
+			continue
+		}
+
+		var reportID int64
+		err = c.pool.QueryRow(ctx, `
+			INSERT INTO research_reports (
+				source_id, title, url, url_hash, content_hash, etag, last_modified,
+				published_at, industry, doc_type, extracted_text, status
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending')
+			ON CONFLICT (url_hash) DO NOTHING
+			RETURNING id`,
+			s.ID, item.Title, item.URL, urlHash, contentHash, repETag, repLastMod,
+			item.PublishedAt, triage.Industry, triage.DocType, truncate(text, 25000)).Scan(&reportID)
+		if err != nil || reportID == 0 {
+			continue
+		}
+		newReports++
+
+		// Stage 2: Deep Evidence Extraction
+		analysis, err := c.aiClient.ExtractSignals(ctx, s.Name, item.Title, item.URL, text)
+		if err != nil {
+			_, _ = c.pool.Exec(ctx, `UPDATE research_reports SET status = 'failed' WHERE id = $1`, reportID)
+			continue
+		}
+
+		var insertedIDs []int64
+		for _, pp := range analysis.PainPoints {
+			if pp.EvidenceQuote == "" {
+				continue
+			}
+			var deadline *string
+			if len(pp.RegulatoryDeadline) == 10 {
+				deadline = &pp.RegulatoryDeadline
+			}
+			emb, _ := c.aiClient.CreateEmbedding(ctx, pp.PainPoint+" "+pp.CostCenter)
+
+			var analysisID int64
+			if len(emb) == 1536 {
+				err = c.pool.QueryRow(ctx, `
+					INSERT INTO research_analysis (
+						report_id, industry, buyer_persona, pain_point, cost_center, hard_stat,
+						regulatory_trigger, regulatory_jurisdiction, regulatory_deadline, urgency_level,
+						evidence_quote, page_section, claim_type, embedding
+					) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11,$12,$13,$14::vector)
+					RETURNING id`,
+					reportID, pp.Industry, pp.BuyerPersona, pp.PainPoint, pp.CostCenter, pp.HardStat,
+					pp.RegulatoryTrigger, pp.RegulatoryJurisdiction, deadline, normalizeUrgency(pp.UrgencyLevel),
+					pp.EvidenceQuote, pp.PageSection, normalizeClaimType(pp.ClaimType), formatVector(emb)).Scan(&analysisID)
+			} else {
+				err = c.pool.QueryRow(ctx, `
+					INSERT INTO research_analysis (
+						report_id, industry, buyer_persona, pain_point, cost_center, hard_stat,
+						regulatory_trigger, regulatory_jurisdiction, regulatory_deadline, urgency_level,
+						evidence_quote, page_section, claim_type
+					) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11,$12,$13)
+					RETURNING id`,
+					reportID, pp.Industry, pp.BuyerPersona, pp.PainPoint, pp.CostCenter, pp.HardStat,
+					pp.RegulatoryTrigger, pp.RegulatoryJurisdiction, deadline, normalizeUrgency(pp.UrgencyLevel),
+					pp.EvidenceQuote, pp.PageSection, normalizeClaimType(pp.ClaimType)).Scan(&analysisID)
+			}
+			if err == nil && analysisID > 0 {
+				insertedIDs = append(insertedIDs, analysisID)
+				newAnalyses++
+			}
+		}
+
+		if analysis.Opportunity != nil && len(insertedIDs) > 0 {
+			c.upsertOpportunity(ctx, analysis.Opportunity, insertedIDs)
+		}
+
+		_, _ = c.pool.Exec(ctx, `UPDATE research_reports SET status = 'analyzed' WHERE id = $1`, reportID)
+	}
+
+	finishHistory("success", httpStatus, newReports, newAnalyses, "")
+	return newReports, newAnalyses
+}
+
+func (c *Collector) doConditionalGet(ctx context.Context, sourceID int64, targetURL, etag, lastMod string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	if lastMod != "" {
+		req.Header.Set("If-Modified-Since", lastMod)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+
+	switch resp.StatusCode {
+	case http.StatusNotModified:
+		resp.Body.Close()
+		return nil, errNotModified
+	case http.StatusTooManyRequests:
+		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
+		resp.Body.Close()
+		pausedUntil := time.Now().Add(retryAfter)
+		_, _ = c.pool.Exec(ctx, `UPDATE source_policies SET paused_until = $1, updated_at = NOW() WHERE source_id = $2`, pausedUntil, sourceID)
+		return nil, fmt.Errorf("%w: paused for %s", errRateLimited, retryAfter)
+	case http.StatusForbidden:
+		resp.Body.Close()
+		_, _ = c.pool.Exec(ctx, `UPDATE source_policies SET blocked_reason = 'HTTP 403 Forbidden', updated_at = NOW() WHERE source_id = $1`, sourceID)
+		return nil, fmt.Errorf("%w: stopped crawling %s", errForbidden, targetURL)
+	}
+
+	return resp, nil
+}
+
+func (c *Collector) discoverRSS(ctx context.Context, s SourceWithPolicy) ([]discoveredLink, int, error) {
+	resp, err := c.doConditionalGet(ctx, s.ID, s.FeedURL, s.ETag, s.LastModified)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return nil, resp.StatusCode, fmt.Errorf("rss status %d", resp.StatusCode)
+	}
+
+	if newETag := resp.Header.Get("ETag"); newETag != "" || resp.Header.Get("Last-Modified") != "" {
+		_, _ = c.pool.Exec(ctx, `
+			UPDATE source_policies SET etag = COALESCE(NULLIF($1,''), etag),
+			last_modified = COALESCE(NULLIF($2,''), last_modified), updated_at = NOW()
+			WHERE source_id = $3`, newETag, resp.Header.Get("Last-Modified"), s.ID)
+	}
+
+	fp := gofeed.NewParser()
+	feed, err := fp.Parse(resp.Body)
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+
+	var out []discoveredLink
+	for _, it := range feed.Items {
+		if it.Link == "" || it.Title == "" {
+			continue
+		}
+		pub := time.Now()
+		if it.PublishedParsed != nil {
+			pub = *it.PublishedParsed
+		}
+		snippet := strings.TrimSpace(it.Description)
+		if len(snippet) > 600 {
+			snippet = snippet[:600]
+		}
+		out = append(out, discoveredLink{
+			Title:       strings.TrimSpace(it.Title),
+			URL:         strings.TrimSpace(it.Link),
+			Snippet:     snippet,
+			PublishedAt: pub,
+		})
+	}
+	return out, resp.StatusCode, nil
+}
+
+func (c *Collector) discoverHTML(ctx context.Context, s SourceWithPolicy) ([]discoveredLink, int, error) {
+	resp, err := c.doConditionalGet(ctx, s.ID, s.FeedURL, s.ETag, s.LastModified)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return nil, resp.StatusCode, fmt.Errorf("html status %d", resp.StatusCode)
+	}
+
+	if newETag := resp.Header.Get("ETag"); newETag != "" || resp.Header.Get("Last-Modified") != "" {
+		_, _ = c.pool.Exec(ctx, `
+			UPDATE source_policies SET etag = COALESCE(NULLIF($1,''), etag),
+			last_modified = COALESCE(NULLIF($2,''), last_modified), updated_at = NOW()
+			WHERE source_id = $3`, newETag, resp.Header.Get("Last-Modified"), s.ID)
+	}
+
+	doc, err := goquery.NewDocumentFromReader(resp.Body)
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+
+	base, _ := url.Parse(s.BaseURL)
+	seen := map[string]bool{}
+	var out []discoveredLink
+
+	doc.Find("a[href]").Each(func(_ int, sel *goquery.Selection) {
+		href, ok := sel.Attr("href")
+		if !ok {
+			return
+		}
+		title := strings.TrimSpace(sel.Text())
+		if len(title) < 25 || len(title) > 220 {
+			return
+		}
+		u, err := url.Parse(href)
+		if err != nil {
+			return
+		}
+		resolved := base.ResolveReference(u).String()
+		if seen[resolved] || !strings.HasPrefix(resolved, "http") {
+			return
+		}
+		seen[resolved] = true
+		out = append(out, discoveredLink{
+			Title:       title,
+			URL:         resolved,
+			Snippet:     title,
+			PublishedAt: time.Now(),
+		})
+	})
+	return out, resp.StatusCode, nil
+}
+
+func (c *Collector) fetchAndExtractText(ctx context.Context, sourceID int64, targetURL string) (string, string, string, int, error) {
+	resp, err := c.doConditionalGet(ctx, sourceID, targetURL, "", "")
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return "", "", "", resp.StatusCode, fmt.Errorf("http %d", resp.StatusCode)
+	}
+
+	etag := resp.Header.Get("ETag")
+	lastMod := resp.Header.Get("Last-Modified")
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+
+	if strings.Contains(ct, "pdf") || strings.HasSuffix(strings.ToLower(targetURL), ".pdf") {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 25<<20))
+		if err != nil {
+			return "", etag, lastMod, resp.StatusCode, err
+		}
+		txt, err := extractWithPDFToText(ctx, raw)
+		return txt, etag, lastMod, resp.StatusCode, err
+	}
+
+	doc, err := goquery.NewDocumentFromReader(resp.Body)
+	if err != nil {
+		return "", etag, lastMod, resp.StatusCode, err
+	}
+	doc.Find("script,style,nav,footer,header,aside").Remove()
+	var parts []string
+	doc.Find("article p, main p, p, li").Each(func(_ int, s *goquery.Selection) {
+		t := strings.TrimSpace(s.Text())
+		if len(t) > 40 {
+			parts = append(parts, t)
+		}
+	})
+	return strings.Join(parts, "\n\n"), etag, lastMod, resp.StatusCode, nil
+}
+
+func (c *Collector) upsertOpportunity(ctx context.Context, opp *ai.OpportunityCandidate, analysisIDs []int64) {
+	var existingID int64
+	_ = c.pool.QueryRow(ctx, `
+		SELECT id FROM opportunity_scores
+		WHERE LOWER(industry) = LOWER($1) AND LOWER(title) = LOWER($2)
+		LIMIT 1`, opp.Industry, opp.Title).Scan(&existingID)
+
+	if existingID > 0 {
+		_, _ = c.pool.Exec(ctx, `UPDATE opportunity_scores SET source_count = source_count + 1, updated_at = NOW() WHERE id = $1`, existingID)
+		for _, aID := range analysisIDs {
+			_, _ = c.pool.Exec(ctx, `INSERT INTO opportunity_signals (opportunity_id, analysis_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, existingID, aID)
+		}
+		return
+	}
+
+	var oppID int64
+	err := c.pool.QueryRow(ctx, `
+		INSERT INTO opportunity_scores (
+			title, summary, bottom_line, industry, target_customer, potential_solution, business_model,
+			market_size_note, competition_gap_note, blind_spots,
+			r1_pain_severity, r2_market_demand, r3_willingness_to_pay, r4_regulatory_urgency, r5_competition_gap, r6_feasibility,
+			evidence_confidence, source_count
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,1)
+		RETURNING id`,
+		opp.Title, opp.Summary, opp.BottomLine, opp.Industry, opp.TargetCustomer, opp.PotentialSolution, opp.BusinessModel,
+		opp.MarketSizeNote, opp.CompetitionGapNote, opp.BlindSpots,
+		opp.Factors.R1PainSeverity, opp.Factors.R2MarketDemand, opp.Factors.R3WillingnessToPay,
+		opp.Factors.R4RegulatoryUrgency, opp.Factors.R5CompetitionGap, opp.Factors.R6Feasibility,
+		normalizeConfidence(opp.EvidenceConfidence),
+	).Scan(&oppID)
+	if err == nil && oppID > 0 {
+		for _, aID := range analysisIDs {
+			_, _ = c.pool.Exec(ctx, `INSERT INTO opportunity_signals (opportunity_id, analysis_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, oppID, aID)
+		}
+	}
+}
+
+func (c *Collector) checkRobots(ctx context.Context, baseURL, targetURL string) (bool, int) {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return true, 0
+	}
+	robotsURL := fmt.Sprintf("%s://%s/robots.txt", u.Scheme, u.Host)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, robotsURL, nil)
+	if err != nil {
+		return true, 0
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	resp, err := c.httpClient.Do(req)
+	if err != nil || resp.StatusCode >= 400 {
+		return true, 0
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	tParsed, err := url.Parse(targetURL)
+	if err != nil {
+		return true, 0
+	}
+
+	inWildcard := false
+	crawlDelay := 0
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		lower := strings.ToLower(line)
+		if strings.HasPrefix(lower, "user-agent:") {
+			agent := strings.TrimSpace(strings.TrimPrefix(lower, "user-agent:"))
+			inWildcard = agent == "*"
+		} else if inWildcard && strings.HasPrefix(lower, "disallow:") {
+			rule := strings.TrimSpace(line[len("disallow:"):])
+			if rule == "/" {
+				return false, crawlDelay
+			}
+			if rule != "" && strings.HasPrefix(tParsed.Path, rule) {
+				return false, crawlDelay
+			}
+		} else if inWildcard && strings.HasPrefix(lower, "crawl-delay:") {
+			if sec, err := strconv.Atoi(strings.TrimSpace(line[len("crawl-delay:"):])); err == nil && sec > crawlDelay {
+				crawlDelay = sec
+			}
+		}
+	}
+	return true, crawlDelay
+}
+
+func parseRetryAfter(val string) time.Duration {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return 1 * time.Hour
+	}
+	if secs, err := strconv.Atoi(val); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(val); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 1 * time.Hour
+}
+
+func extractWithPDFToText(ctx context.Context, pdfBytes []byte) (string, error) {
+	tmpFile, err := os.CreateTemp("", "intel-*.pdf")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := tmpFile.Write(pdfBytes); err != nil {
+		tmpFile.Close()
+		return "", err
+	}
+	tmpFile.Close()
+
+	txtPath := strings.TrimSuffix(tmpPath, filepath.Ext(tmpPath)) + ".txt"
+	defer os.Remove(txtPath)
+
+	cmd := exec.CommandContext(ctx, "pdftotext", "-layout", tmpPath, txtPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("pdftotext: %v (%s)", err, stderr.String())
+	}
+	out, err := os.ReadFile(txtPath)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+func normalizeURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
+	}
+	u.Fragment = ""
+	return u.String()
+}
+
+func sha256Hex(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max]
+}
+
+func normalizeUrgency(u string) string {
+	switch strings.ToLower(strings.TrimSpace(u)) {
+	case "critical":
+		return "critical"
+	case "low":
+		return "low"
+	default:
+		return "watch"
+	}
+}
+
+func normalizeClaimType(c string) string {
+	switch strings.ToLower(strings.TrimSpace(c)) {
+	case "fact":
+		return "fact"
+	case "hypothesis":
+		return "hypothesis"
+	default:
+		return "inference"
+	}
+}
+
+func normalizeConfidence(c string) string {
+	switch strings.ToLower(strings.TrimSpace(c)) {
+	case "verified_fact":
+		return "verified_fact"
+	case "hypothesis":
+		return "hypothesis"
+	default:
+		return "inference"
+	}
+}
+
+func formatVector(v []float32) string {
+	parts := make([]string, len(v))
+	for i, f := range v {
+		parts[i] = fmt.Sprintf("%f", f)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
