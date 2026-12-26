@@ -31,8 +31,8 @@ func Load() *Config {
 	return &Config{
 		DatabaseURL:              getEnv("DATABASE_URL", ""),
 		OpenRouterAPIKey:         getEnv("OPENROUTER_API_KEY", ""),
-		OpenRouterModelTriage:    getEnv("OPENROUTER_MODEL_TRIAGE", "google/gemini-2.0-flash-001"),
-		OpenRouterModelAnalyst:   getEnv("OPENROUTER_MODEL_ANALYST", "qwen/qwen-2.5-72b-instruct"),
+		OpenRouterModelTriage:    getEnv("OPENROUTER_MODEL_TRIAGE", "nvidia/nemotron-3.5-lightning:free"),
+		OpenRouterModelAnalyst:   getEnv("OPENROUTER_MODEL_ANALYST", "nvidia/nemotron-3.5-lightning:free"),
 		OpenRouterEmbeddingModel: getEnv("OPENROUTER_EMBEDDING_MODEL", "openai/text-embedding-3-small"),
 		CrawlIntervalHours:       getEnvInt("CRAWL_INTERVAL_HOURS", 24),
 		RequestDelayMS:           delay,

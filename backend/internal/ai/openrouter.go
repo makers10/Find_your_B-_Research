@@ -153,7 +153,13 @@ func (c *Client) callChat(ctx context.Context, model, systemPrompt, userPrompt s
 	content = strings.TrimPrefix(content, "```json")
 	content = strings.TrimPrefix(content, "```")
 	content = strings.TrimSuffix(content, "```")
-	return strings.TrimSpace(content), nil
+	content = strings.TrimSpace(content)
+	if start := strings.Index(content, "{"); start >= 0 {
+		if end := strings.LastIndex(content, "}"); end > start {
+			content = content[start : end+1]
+		}
+	}
+	return content, nil
 }
 
 // TriageDocument performs Stage 1 cheap filtering on title + snippet.

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -25,6 +26,22 @@ func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	cfg.MaxConnLifetime = 30 * time.Minute
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.ConnConfig.ConnectTimeout = 10 * time.Second
+
+	// Fallback to Google DNS (8.8.8.8) if local Windows/ISP DNS fails to resolve .neon.tech.
+	cfg.ConnConfig.LookupFunc = func(lctx context.Context, host string) ([]string, error) {
+		addrs, err := net.DefaultResolver.LookupHost(lctx, host)
+		if err == nil && len(addrs) > 0 {
+			return addrs, nil
+		}
+		fallback := &net.Resolver{
+			PreferGo: true,
+			Dial: func(dctx context.Context, network, _ string) (net.Conn, error) {
+				d := net.Dialer{Timeout: 5 * time.Second}
+				return d.DialContext(dctx, "udp", "8.8.8.8:53")
+			},
+		}
+		return fallback.LookupHost(lctx, host)
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

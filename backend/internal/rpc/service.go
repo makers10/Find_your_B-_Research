@@ -24,15 +24,28 @@ func NewService(pool *pgxpool.Pool, col *collector.Collector) *Service {
 	return &Service{pool: pool, collector: col}
 }
 
+type jsonCodec struct{}
+
+func (c *jsonCodec) Name() string                  { return "json" }
+func (c *jsonCodec) Marshal(msg any) ([]byte, error) { return json.Marshal(msg) }
+func (c *jsonCodec) Unmarshal(data []byte, msg any) error {
+	if len(data) == 0 {
+		return nil
+	}
+	return json.Unmarshal(data, msg)
+}
+
 func (s *Service) Mount(r chi.Router) {
 	const prefix = "/intelligence.v1.IntelligenceService"
+	codecOpt := connect.WithCodec(&jsonCodec{})
 
-	r.Handle(prefix+"/GetOverview", connect.NewUnaryHandler(prefix+"/GetOverview", s.GetOverview))
-	r.Handle(prefix+"/ListDocuments", connect.NewUnaryHandler(prefix+"/ListDocuments", s.ListDocuments))
-	r.Handle(prefix+"/ListPainPoints", connect.NewUnaryHandler(prefix+"/ListPainPoints", s.ListPainPoints))
-	r.Handle(prefix+"/ListOpportunities", connect.NewUnaryHandler(prefix+"/ListOpportunities", s.ListOpportunities))
-	r.Handle(prefix+"/GetOpportunityDetail", connect.NewUnaryHandler(prefix+"/GetOpportunityDetail", s.GetOpportunityDetail))
-	r.Handle(prefix+"/TriggerCrawl", connect.NewUnaryHandler(prefix+"/TriggerCrawl", s.TriggerCrawl))
+	r.Handle(prefix+"/GetOverview", connect.NewUnaryHandler(prefix+"/GetOverview", s.GetOverview, codecOpt))
+	r.Handle(prefix+"/ListDocuments", connect.NewUnaryHandler(prefix+"/ListDocuments", s.ListDocuments, codecOpt))
+	r.Handle(prefix+"/ListPainPoints", connect.NewUnaryHandler(prefix+"/ListPainPoints", s.ListPainPoints, codecOpt))
+	r.Handle(prefix+"/ListOpportunities", connect.NewUnaryHandler(prefix+"/ListOpportunities", s.ListOpportunities, codecOpt))
+	r.Handle(prefix+"/GetOpportunityDetail", connect.NewUnaryHandler(prefix+"/GetOpportunityDetail", s.GetOpportunityDetail, codecOpt))
+	r.Handle(prefix+"/GetCrossSourceGraph", connect.NewUnaryHandler(prefix+"/GetCrossSourceGraph", s.GetCrossSourceGraph, codecOpt))
+	r.Handle(prefix+"/TriggerCrawl", connect.NewUnaryHandler(prefix+"/TriggerCrawl", s.TriggerCrawl, codecOpt))
 
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -74,20 +87,30 @@ type DocumentItem struct {
 	Industry    string `json:"industry"`
 	DocType     string `json:"doc_type"`
 	Status      string `json:"status"`
+	Snippet     string `json:"snippet"`
+}
+
+type CategoryCount struct {
+	Name  string `json:"name"`
+	Count int64  `json:"count"`
 }
 
 type GetOverviewResponse struct {
-	KPIs            OverviewKPIs        `json:"kpis"`
-	Trends          []MonthlyTrendPoint `json:"trends"`
-	Heatmap         []HeatmapCell       `json:"heatmap"`
-	RecentDocuments []DocumentItem      `json:"recent_documents"`
+	KPIs              OverviewKPIs        `json:"kpis"`
+	Trends            []MonthlyTrendPoint `json:"trends"`
+	Heatmap           []HeatmapCell       `json:"heatmap"`
+	RecentDocuments   []DocumentItem      `json:"recent_documents"`
+	SourceBreakdown   []CategoryCount     `json:"source_breakdown"`
+	IndustryBreakdown []CategoryCount     `json:"industry_breakdown"`
 }
 
 func (s *Service) GetOverview(ctx context.Context, req *connect.Request[GetOverviewRequest]) (*connect.Response[GetOverviewResponse], error) {
 	resp := &GetOverviewResponse{
-		Trends:          []MonthlyTrendPoint{},
-		Heatmap:         []HeatmapCell{},
-		RecentDocuments: []DocumentItem{},
+		Trends:            []MonthlyTrendPoint{},
+		Heatmap:           []HeatmapCell{},
+		RecentDocuments:   []DocumentItem{},
+		SourceBreakdown:   []CategoryCount{},
+		IndustryBreakdown: []CategoryCount{},
 	}
 
 	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM research_reports`).Scan(&resp.KPIs.TotalDocuments)
@@ -119,7 +142,8 @@ func (s *Service) GetOverview(ctx context.Context, req *connect.Request[GetOverv
 	}
 
 	docRows, err := s.pool.Query(ctx, `
-		SELECT r.id, s.name, s.source_type, r.title, r.url, r.published_at, r.industry, r.doc_type, r.status
+		SELECT r.id, s.name, s.source_type, r.title, r.url, r.published_at, r.industry, r.doc_type, r.status,
+		       LEFT(COALESCE(r.extracted_text, ''), 600)
 		FROM research_reports r
 		JOIN sources s ON s.id = r.source_id
 		ORDER BY r.published_at DESC
@@ -129,9 +153,41 @@ func (s *Service) GetOverview(ctx context.Context, req *connect.Request[GetOverv
 		for docRows.Next() {
 			var d DocumentItem
 			var pub time.Time
-			if err := docRows.Scan(&d.ID, &d.SourceName, &d.SourceType, &d.Title, &d.URL, &pub, &d.Industry, &d.DocType, &d.Status); err == nil {
+			if err := docRows.Scan(&d.ID, &d.SourceName, &d.SourceType, &d.Title, &d.URL, &pub, &d.Industry, &d.DocType, &d.Status, &d.Snippet); err == nil {
 				d.PublishedAt = pub.Format("2006-01-02")
 				resp.RecentDocuments = append(resp.RecentDocuments, d)
+			}
+		}
+	}
+
+	srcRows, err := s.pool.Query(ctx, `
+		SELECT s.name, COUNT(r.id)
+		FROM sources s
+		LEFT JOIN research_reports r ON r.source_id = s.id
+		GROUP BY s.name
+		ORDER BY COUNT(r.id) DESC`)
+	if err == nil {
+		defer srcRows.Close()
+		for srcRows.Next() {
+			var c CategoryCount
+			if err := srcRows.Scan(&c.Name, &c.Count); err == nil {
+				resp.SourceBreakdown = append(resp.SourceBreakdown, c)
+			}
+		}
+	}
+
+	indRows, err := s.pool.Query(ctx, `
+		SELECT industry, COUNT(*)
+		FROM research_reports
+		GROUP BY industry
+		ORDER BY COUNT(*) DESC
+		LIMIT 6`)
+	if err == nil {
+		defer indRows.Close()
+		for indRows.Next() {
+			var c CategoryCount
+			if err := indRows.Scan(&c.Name, &c.Count); err == nil {
+				resp.IndustryBreakdown = append(resp.IndustryBreakdown, c)
 			}
 		}
 	}
@@ -158,7 +214,8 @@ func (s *Service) ListDocuments(ctx context.Context, req *connect.Request[ListDo
 	search := "%" + strings.TrimSpace(req.Msg.Search) + "%"
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT r.id, s.name, s.source_type, r.title, r.url, r.published_at, r.industry, r.doc_type, r.status
+		SELECT r.id, s.name, s.source_type, r.title, r.url, r.published_at, r.industry, r.doc_type, r.status,
+		       LEFT(COALESCE(r.extracted_text, ''), 600)
 		FROM research_reports r
 		JOIN sources s ON s.id = r.source_id
 		WHERE ($1 = '%%' OR LOWER(r.title) LIKE LOWER($1) OR LOWER(s.name) LIKE LOWER($1))
@@ -175,7 +232,7 @@ func (s *Service) ListDocuments(ctx context.Context, req *connect.Request[ListDo
 	for rows.Next() {
 		var d DocumentItem
 		var pub time.Time
-		if err := rows.Scan(&d.ID, &d.SourceName, &d.SourceType, &d.Title, &d.URL, &pub, &d.Industry, &d.DocType, &d.Status); err == nil {
+		if err := rows.Scan(&d.ID, &d.SourceName, &d.SourceType, &d.Title, &d.URL, &pub, &d.Industry, &d.DocType, &d.Status, &d.Snippet); err == nil {
 			d.PublishedAt = pub.Format("2006-01-02")
 			out.Documents = append(out.Documents, d)
 		}
@@ -419,6 +476,61 @@ func (s *Service) GetOpportunityDetail(ctx context.Context, req *connect.Request
 		Opportunity: o,
 		Evidence:    ev,
 	}), nil
+}
+
+type GraphNode struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Category string `json:"category"` // source | pain_point | opportunity
+}
+
+type GraphLink struct {
+	Source string `json:"source"`
+	Target string `json:"target"`
+}
+
+type GetCrossSourceGraphRequest struct{}
+
+type GetCrossSourceGraphResponse struct {
+	Nodes []GraphNode `json:"nodes"`
+	Links []GraphLink `json:"links"`
+}
+
+func (s *Service) GetCrossSourceGraph(ctx context.Context, _ *connect.Request[GetCrossSourceGraphRequest]) (*connect.Response[GetCrossSourceGraphResponse], error) {
+	resp := &GetCrossSourceGraphResponse{Nodes: []GraphNode{}, Links: []GraphLink{}}
+	seen := map[string]bool{}
+	addNode := func(id, name, cat string) {
+		if !seen[id] {
+			seen[id] = true
+			resp.Nodes = append(resp.Nodes, GraphNode{ID: id, Name: name, Category: cat})
+		}
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.id, s.name, a.id, a.cost_center, o.id, o.title
+		FROM opportunity_signals os
+		JOIN opportunity_scores o ON o.id = os.opportunity_id
+		JOIN research_analysis a ON a.id = os.analysis_id
+		JOIN research_reports r ON r.id = a.report_id
+		JOIN sources s ON s.id = r.source_id
+		LIMIT 60`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var sID, aID, oID int64
+			var sName, costCenter, oTitle string
+			if err := rows.Scan(&sID, &sName, &aID, &costCenter, &oID, &oTitle); err == nil {
+				sn := "src:" + sName
+				an := "pp:" + costCenter
+				on := "opp:" + oTitle
+				addNode(sn, sName, "source")
+				addNode(an, costCenter, "pain_point")
+				addNode(on, oTitle, "opportunity")
+				resp.Links = append(resp.Links, GraphLink{Source: sn, Target: an}, GraphLink{Source: an, Target: on})
+			}
+		}
+	}
+	return connect.NewResponse(resp), nil
 }
 
 type TriggerCrawlRequest struct {

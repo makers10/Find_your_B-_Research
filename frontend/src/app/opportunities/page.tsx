@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, Layers } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { OpportunityItem, rpc } from "@/lib/rpc";
 
 export default function OpportunityDiscoveryPage() {
@@ -19,10 +21,8 @@ export default function OpportunityDiscoveryPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">
-            What should I pursue? — Ranked Opportunities
-          </h1>
-          <p className="mt-1 text-sm text-slate-400">
+          <h1 className="text-2xl font-bold">What should I pursue? — Ranked Opportunities</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
             Scored via S = Σ(Wᵢ · Rᵢ) / 5 across Pain Severity, Market Demand, Willingness to Pay, Regulatory Urgency, Competition Gap, and Feasibility.
           </p>
         </div>
@@ -30,7 +30,7 @@ export default function OpportunityDiscoveryPage() {
         <select
           value={minScore}
           onChange={(e) => setMinScore(Number(e.target.value))}
-          className="rounded-lg border border-[#222b3d] bg-[#121722] px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
+          className="h-9 rounded-md border border-input bg-card px-3 text-xs focus:border-primary focus:outline-none"
         >
           <option value={0}>All Scores (0+)</option>
           <option value={60}>Strong (60+)</option>
@@ -39,61 +39,64 @@ export default function OpportunityDiscoveryPage() {
       </div>
 
       {opportunities.length === 0 ? (
-        <div className="rounded-2xl border border-[#222b3d] bg-[#121722] p-12 text-center text-sm text-slate-400">
-          No scored opportunities yet. Once reports are analyzed by OpenRouter, ranked opportunities appear here.
-        </div>
+        <Card>
+          <CardContent className="p-12 text-center text-sm text-muted-foreground">
+            No scored opportunities yet. Once reports are analyzed by OpenRouter, ranked opportunities appear here.
+          </CardContent>
+        </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {opportunities.map((opp) => {
             const tier =
               opp.opportunity_score >= 85
-                ? { label: "ELITE", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" }
+                ? { label: "ELITE", variant: "default" as const }
                 : opp.opportunity_score >= 65
-                ? { label: "STRONG", cls: "bg-amber-500/15 text-amber-300 border-amber-500/30" }
-                : { label: "WATCH", cls: "bg-slate-700/40 text-slate-300 border-slate-600" };
+                ? { label: "STRONG", variant: "secondary" as const }
+                : { label: "WATCH", variant: "outline" as const };
 
             return (
-              <Link
-                key={opp.id}
-                href={`/opportunities/${opp.id}`}
-                className="group rounded-2xl border border-[#222b3d] bg-[#121722] p-5 transition hover:border-amber-500/50 hover:bg-[#161c29]"
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${tier.cls}`}>
-                        {tier.label}
-                      </span>
-                      <span className="text-xs text-slate-400">{opp.industry}</span>
+              <Link key={opp.id} href={`/opportunities/${opp.id}`} className="group block">
+                <Card className="h-full transition hover:border-primary/50">
+                  <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant={tier.variant}>{tier.label}</Badge>
+                        <span className="text-xs text-muted-foreground">{opp.industry}</span>
+                      </div>
+                      <CardTitle className="mt-2 text-base group-hover:text-primary">
+                        {opp.title}
+                      </CardTitle>
                     </div>
-                    <h2 className="mt-2 text-base font-semibold text-white group-hover:text-amber-300">
-                      {opp.title}
-                    </h2>
-                  </div>
 
-                  <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-full border-2 border-emerald-500/60 bg-emerald-500/10">
-                    <span className="text-lg font-bold leading-none text-emerald-300">
-                      {Math.round(opp.opportunity_score)}
-                    </span>
-                    <span className="text-[9px] text-slate-400">/100</span>
-                  </div>
-                </div>
+                    <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-full border-2 border-primary/60 bg-primary/10">
+                      <span className="text-lg font-bold leading-none text-primary">
+                        {Math.round(opp.opportunity_score)}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">/100</span>
+                    </div>
+                  </CardHeader>
 
-                <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-300">{opp.summary}</p>
+                  <CardContent className="space-y-4">
+                    <CardDescription className="line-clamp-2 text-xs leading-relaxed">
+                      {opp.summary}
+                    </CardDescription>
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#1e2636] pt-3 text-[11px] text-slate-400">
-                  <div className="flex items-center gap-3">
-                    <span className="inline-flex items-center gap-1">
-                      <Layers className="h-3.5 w-3.5 text-sky-400" /> {opp.source_count} sources
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> {opp.evidence_confidence.replace("_", " ")}
-                    </span>
-                  </div>
-                  <span className="inline-flex items-center gap-1 font-medium text-amber-400">
-                    View Memo <ArrowRight className="h-3.5 w-3.5" />
-                  </span>
-                </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted-foreground">
+                      <div className="flex items-center gap-3">
+                        <span className="inline-flex items-center gap-1">
+                          <Layers className="h-3.5 w-3.5 text-sky-500" /> {opp.source_count} sources
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />{" "}
+                          {opp.evidence_confidence.replace("_", " ")}
+                        </span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 font-medium text-primary">
+                        View Memo <ArrowRight className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
               </Link>
             );
           })}

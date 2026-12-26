@@ -38,6 +38,11 @@ export interface HeatmapCell {
   intensity: number;
 }
 
+export interface CategoryCount {
+  name: string;
+  count: number;
+}
+
 export interface DocumentItem {
   id: number;
   source_name: string;
@@ -48,6 +53,7 @@ export interface DocumentItem {
   industry: string;
   doc_type: string;
   status: string;
+  snippet: string;
 }
 
 export interface GetOverviewResponse {
@@ -55,6 +61,8 @@ export interface GetOverviewResponse {
   trends: MonthlyTrendPoint[];
   heatmap: HeatmapCell[];
   recent_documents: DocumentItem[];
+  source_breakdown: CategoryCount[];
+  industry_breakdown: CategoryCount[];
 }
 
 export interface PainPointItem {
@@ -122,6 +130,22 @@ export interface OpportunityItem {
   updated_at: string;
 }
 
+export interface GraphNode {
+  id: string;
+  name: string;
+  category: "source" | "pain_point" | "opportunity";
+}
+
+export interface GraphLink {
+  source: string;
+  target: string;
+}
+
+export interface GetCrossSourceGraphResponse {
+  nodes: GraphNode[];
+  links: GraphLink[];
+}
+
 export const rpc = {
   getOverview: (industry = "") =>
     callConnect<{ industry: string }, GetOverviewResponse>("GetOverview", { industry }),
@@ -143,6 +167,9 @@ export const rpc = {
       "GetOpportunityDetail",
       { id }
     ),
+
+  getCrossSourceGraph: () =>
+    callConnect<Record<string, never>, GetCrossSourceGraphResponse>("GetCrossSourceGraph", {}),
 
   triggerCrawl: (force = false) =>
     callConnect<{ force: boolean }, { status: string; sources_checked: number; new_documents: number; new_pain_points: number; message: string }>(

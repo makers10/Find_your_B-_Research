@@ -1,12 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ExternalLink, Quote, Search, ShieldAlert, TrendingUp } from "lucide-react";
+import { ExternalLink, Quote, Search } from "lucide-react";
 import { EChartBox } from "@/components/EChartBox";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CostCenterStat, PainPointItem, rpc } from "@/lib/rpc";
 import type * as echarts from "echarts";
 
-export default function WhatProblemsMatterPage() {
+export default function PainPointExplorerPage() {
   const [painPoints, setPainPoints] = useState<PainPointItem[]>([]);
   const [stats, setStats] = useState<CostCenterStat[]>([]);
   const [urgency, setUrgency] = useState("");
@@ -19,171 +25,161 @@ export default function WhatProblemsMatterPage() {
       .then((res) => {
         setPainPoints(res.pain_points);
         setStats(res.cost_center_stats);
-        if (res.pain_points.length > 0) {
-          setSelected((prev) => prev ?? res.pain_points[0]);
-        }
+        setError(null);
+        if (res.pain_points.length > 0) setSelected((p) => p ?? res.pain_points[0]);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : "Backend not connected"));
+      .catch((e) => setError(e instanceof Error ? e.message : "Backend offline"));
   }, [urgency, search]);
 
-  const periodBarOption: echarts.EChartsOption = useMemo(() => {
+  const donutOption: echarts.EChartsOption = useMemo(() => {
     const top = stats.slice(0, 5);
     return {
       backgroundColor: "transparent",
-      tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
-      legend: {
-        data: ["Current 30d", "Previous 30d"],
-        textStyle: { color: "#94a3b8", fontSize: 11 },
-        top: 0,
-      },
-      grid: { left: 165, right: 24, top: 32, bottom: 20 },
-      xAxis: {
-        type: "value",
-        splitLine: { lineStyle: { color: "#1a2233", type: "dashed" } },
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-      },
-      yAxis: {
-        type: "category",
-        inverse: true,
-        data: top.map((s) => s.cost_center),
-        axisLabel: { color: "#e2e8f0", fontSize: 11 },
-      },
+      tooltip: { trigger: "item" },
+      legend: { orient: "vertical", right: 8, top: "center", textStyle: { fontSize: 11 } },
       series: [
         {
-          name: "Current 30d",
-          type: "bar",
-          data: top.map((s) => s.current_count),
-          itemStyle: { color: "#f59e0b", borderRadius: [0, 4, 4, 0] },
-        },
-        {
-          name: "Previous 30d",
-          type: "bar",
-          data: top.map((s) => s.previous_count),
-          itemStyle: { color: "#334155", borderRadius: [0, 4, 4, 0] },
+          type: "pie",
+          radius: ["52%", "78%"],
+          center: ["34%", "50%"],
+          label: { show: false },
+          data: top.length ? top.map((s) => ({ name: s.cost_center, value: s.current_count })) : [{ name: "No Data", value: 0 }],
         },
       ],
     };
   }, [stats]);
 
-  const stackedOption: echarts.EChartsOption = useMemo(() => {
-    const top = stats.slice(0, 5);
+  const severityBarOption: echarts.EChartsOption = useMemo(() => {
+    const low = painPoints.filter((p) => p.urgency_level === "low").length;
+    const watch = painPoints.filter((p) => p.urgency_level === "watch").length;
+    const crit = painPoints.filter((p) => p.urgency_level === "critical").length;
     return {
       backgroundColor: "transparent",
-      tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
-      legend: {
-        data: ["Critical", "Watch", "Low"],
-        textStyle: { color: "#94a3b8", fontSize: 11 },
-        top: 0,
-      },
-      grid: { left: 165, right: 24, top: 32, bottom: 20 },
-      xAxis: {
-        type: "value",
-        splitLine: { lineStyle: { color: "#1a2233", type: "dashed" } },
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-      },
-      yAxis: {
-        type: "category",
-        inverse: true,
-        data: top.map((s) => s.cost_center),
-        axisLabel: { color: "#e2e8f0", fontSize: 11 },
-      },
+      tooltip: { trigger: "axis" },
+      grid: { left: 36, right: 16, top: 16, bottom: 26 },
+      xAxis: { type: "category", data: ["Low", "Watch", "Critical"], axisLabel: { fontSize: 11 } },
+      yAxis: { type: "value", splitLine: { lineStyle: { type: "dashed" } }, axisLabel: { fontSize: 11 } },
       series: [
-        { name: "Critical", type: "bar", stack: "total", data: top.map((s) => s.critical_count), itemStyle: { color: "#ef4444" } },
-        { name: "Watch", type: "bar", stack: "total", data: top.map((s) => s.watch_count), itemStyle: { color: "#f59e0b" } },
-        { name: "Low", type: "bar", stack: "total", data: top.map((s) => s.low_count), itemStyle: { color: "#10b981" } },
+        {
+          type: "bar",
+          barWidth: 36,
+          data: [
+            { value: low, itemStyle: { color: "#10b981", borderRadius: [6, 6, 0, 0] } },
+            { value: watch, itemStyle: { color: "#f59e0b", borderRadius: [6, 6, 0, 0] } },
+            { value: crit, itemStyle: { color: "#ef4444", borderRadius: [6, 6, 0, 0] } },
+          ],
+        },
       ],
     };
-  }, [stats]);
+  }, [painPoints]);
 
-  const totalCrit = painPoints.filter((p) => p.urgency_level === "critical").length;
-  const totalWatch = painPoints.filter((p) => p.urgency_level === "watch").length;
-  const totalLow = painPoints.filter((p) => p.urgency_level === "low").length;
-  const totalAll = Math.max(totalCrit + totalWatch + totalLow, 1);
+  const maxCount = Math.max(...stats.map((s) => s.current_count), 1);
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-white">
-          What problems matter? — Cost Centers &amp; Regulatory Triggers
-        </h1>
+        <h1 className="text-2xl font-bold">Pain Point Explorer</h1>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Extracted operational bottlenecks, cost centers, and verbatim evidence quotes.
+        </p>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-300">
-          Backend offline ({error}). Start the Go server on port 8080 connected to Neon to load live data.
-        </div>
+        <Alert>
+          <AlertDescription className="text-xs">Backend offline ({error}).</AlertDescription>
+        </Alert>
       )}
 
-      {/* LXIUM 3-Zone Urgency Status Bar */}
-      <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-white">Overall Regulatory &amp; Pain Urgency Status</span>
-          <span className="text-slate-400">
-            {totalCrit} Critical • {totalWatch} Watch • {totalLow} Low
-          </span>
-        </div>
-        <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-[#090b10]">
-          <div style={{ width: `${Math.max((totalLow / totalAll) * 100, 10)}%` }} className="bg-emerald-500" />
-          <div style={{ width: `${Math.max((totalWatch / totalAll) * 100, 20)}%` }} className="bg-amber-500" />
-          <div style={{ width: `${Math.max((totalCrit / totalAll) * 100, 20)}%` }} className="bg-rose-500" />
-        </div>
-        <div className="mt-2.5 grid grid-cols-3 text-[11px] text-slate-400">
-          <div className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" /> Good — Monitor only</div>
-          <div className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-500" /> Watch — Rising cost signal</div>
-          <div className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-rose-500" /> Critical — Mandatory deadline / heavy loss</div>
-        </div>
-      </div>
-
-      {/* Image 4 Style: Trending Cost Centers + Growth Badges + Stacked Severity */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5">
-          <div className="mb-2 flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Trending Cost Centers (Current vs. Previous 30d)</h2>
-              <p className="text-xs text-slate-400">Fastest-growing operational bottlenecks</p>
-            </div>
-            <TrendingUp className="h-4 w-4 text-emerald-400" />
-          </div>
-          <EChartBox option={periodBarOption} height={240} />
-          <div className="mt-3 flex flex-wrap gap-2">
-            {stats.slice(0, 4).map((s) => (
-              <span
-                key={s.cost_center}
-                className="rounded-lg border border-[#1f2738] bg-[#090b10] px-2.5 py-1 text-[11px] text-slate-300"
-              >
-                {s.cost_center}:{" "}
-                <strong className={s.growth_pct >= 0 ? "text-emerald-400" : "text-rose-400"}>
-                  {s.growth_pct >= 0 ? `+${s.growth_pct.toFixed(1)}%` : `${s.growth_pct.toFixed(1)}%`}
-                </strong>
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5">
-          <h2 className="text-sm font-semibold text-white">Severity Breakdown by Cost Center</h2>
-          <p className="mb-2 text-xs text-slate-400">Critical vs. Watch vs. Low signal share</p>
-          <EChartBox option={stackedOption} height={240} />
-        </div>
-      </div>
-
-      {/* Explorer Split: Pain Point Cards + Evidence Drawer */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5 lg:col-span-7">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-              <input
+        <Card className="lg:col-span-7">
+          <CardHeader>
+            <CardTitle className="text-sm">Cost Center Volume (Last 30 Days)</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3.5">
+            {stats.length === 0 ? (
+              <div className="py-10 text-center text-xs text-muted-foreground">No cost-center signals yet.</div>
+            ) : (
+              stats.slice(0, 5).map((s) => (
+                <div key={s.cost_center} className="space-y-1.5">
+                  <div className="flex justify-between text-xs">
+                    <span>{s.cost_center}</span>
+                    <span className="font-semibold text-primary">{s.current_count} signals</span>
+                  </div>
+                  <Progress value={(s.current_count / maxCount) * 100} className="h-2" />
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-5">
+          <CardHeader>
+            <CardTitle className="text-sm">Cost Center Distribution</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <EChartBox option={donutOption} height={220} isEmpty={stats.length === 0} />
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <Card className="lg:col-span-5">
+          <CardHeader>
+            <CardTitle className="text-sm">Pain Points by Severity</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <EChartBox option={severityBarOption} height={220} isEmpty={painPoints.length === 0} />
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-7">
+          <CardHeader>
+            <CardTitle className="text-sm">Selected Evidence Quote</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!selected ? (
+              <div className="py-12 text-center text-xs text-muted-foreground">
+                Select a row below to inspect its supporting quote.
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="rounded-xl border border-border bg-muted/40 p-4">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-primary">
+                    <Quote className="h-3.5 w-3.5" /> {selected.claim_type} • {selected.page_section || "Excerpt"}
+                  </div>
+                  <p className="mt-2 italic leading-relaxed">&ldquo;{selected.evidence_quote}&rdquo;</p>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+                  <span>
+                    Buyer: <strong className="text-foreground">{selected.buyer_persona}</strong>
+                  </span>
+                  <a href={selected.document_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
+                    {selected.document_title} <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <CardTitle className="text-sm">Extracted Pain Points</CardTitle>
+          <div className="flex gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+              <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter pain points or cost centers..."
-                className="w-full rounded-lg border border-[#1f2738] bg-[#090b10] py-1.5 pl-8 pr-3 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                placeholder="Search pain point..."
+                className="h-8 pl-8 text-xs"
               />
             </div>
             <select
               value={urgency}
               onChange={(e) => setUrgency(e.target.value)}
-              className="rounded-lg border border-[#1f2738] bg-[#090b10] px-3 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
+              className="h-8 rounded-md border border-input bg-background px-3 text-xs focus:border-primary focus:outline-none"
             >
               <option value="">All Urgency</option>
               <option value="critical">Critical</option>
@@ -191,101 +187,48 @@ export default function WhatProblemsMatterPage() {
               <option value="low">Low</option>
             </select>
           </div>
-
-          <div className="space-y-2.5">
-            {painPoints.map((pp) => (
-              <button
-                key={pp.id}
-                onClick={() => setSelected(pp)}
-                className={`w-full rounded-xl border p-4 text-left transition ${
-                  selected?.id === pp.id
-                    ? "border-amber-500/60 bg-[#171e2e]"
-                    : "border-[#1f2738] bg-[#0d111a] hover:border-slate-600"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-amber-400">
-                    {pp.industry} • {pp.cost_center}
-                  </span>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase ${
-                      pp.urgency_level === "critical"
-                        ? "bg-rose-500/15 text-rose-300"
-                        : pp.urgency_level === "watch"
-                        ? "bg-amber-500/15 text-amber-300"
-                        : "bg-emerald-500/15 text-emerald-300"
-                    }`}
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Pain Point</TableHead>
+                <TableHead>Cost Center</TableHead>
+                <TableHead>Buyer</TableHead>
+                <TableHead>Severity</TableHead>
+                <TableHead>Source</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {painPoints.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                    No pain points extracted yet.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                painPoints.map((pp) => (
+                  <TableRow
+                    key={pp.id}
+                    onClick={() => setSelected(pp)}
+                    className={`cursor-pointer ${selected?.id === pp.id ? "bg-accent" : ""}`}
                   >
-                    {pp.urgency_level}
-                  </span>
-                </div>
-                <div className="mt-1.5 text-sm font-medium text-white">{pp.pain_point}</div>
-                <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
-                  <span>Buyer: <strong className="text-slate-200">{pp.buyer_persona}</strong></span>
-                  {pp.hard_stat && <span className="text-emerald-400">• {pp.hard_stat}</span>}
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Evidence Drawer */}
-        <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5 lg:col-span-5">
-          <h2 className="text-sm font-semibold text-white">Evidence &amp; Source Verification</h2>
-          {selected && (
-            <div className="mt-4 space-y-4 text-xs">
-              <div className="rounded-xl border border-[#1f2738] bg-[#090b10] p-4">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-amber-400">
-                  <Quote className="h-3.5 w-3.5" />
-                  Supporting Quote ({selected.claim_type})
-                </div>
-                <p className="mt-2 italic leading-relaxed text-slate-200">
-                  &ldquo;{selected.evidence_quote}&rdquo;
-                </p>
-                {selected.page_section && (
-                  <div className="mt-2 text-[11px] text-slate-400">Section: {selected.page_section}</div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-[#1f2738] bg-[#090b10] p-3">
-                  <div className="text-[11px] text-slate-400">Affected Buyer</div>
-                  <div className="mt-0.5 font-semibold text-white">{selected.buyer_persona}</div>
-                </div>
-                <div className="rounded-xl border border-[#1f2738] bg-[#090b10] p-3">
-                  <div className="text-[11px] text-slate-400">Cost Center</div>
-                  <div className="mt-0.5 font-semibold text-white">{selected.cost_center}</div>
-                </div>
-              </div>
-
-              {selected.regulatory_trigger && (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5">
-                  <div className="flex items-center gap-1.5 font-semibold text-rose-300">
-                    <ShieldAlert className="h-3.5 w-3.5" /> Regulatory Trigger
-                  </div>
-                  <div className="mt-1 text-slate-100">{selected.regulatory_trigger}</div>
-                  <div className="mt-1 text-[11px] text-slate-300">
-                    Jurisdiction: {selected.regulatory_jurisdiction || "Global"}
-                    {selected.regulatory_deadline ? ` • Deadline: ${selected.regulatory_deadline}` : ""}
-                  </div>
-                </div>
+                    <TableCell className="max-w-md font-medium">{pp.pain_point}</TableCell>
+                    <TableCell className="text-muted-foreground">{pp.cost_center}</TableCell>
+                    <TableCell className="text-muted-foreground">{pp.buyer_persona}</TableCell>
+                    <TableCell>
+                      <Badge variant={pp.urgency_level === "critical" ? "destructive" : "secondary"}>
+                        {pp.urgency_level}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{pp.source_name}</TableCell>
+                  </TableRow>
+                ))
               )}
-
-              <div className="border-t border-[#1f2738] pt-3">
-                <div className="text-[11px] text-slate-400">Original Source ({selected.source_name})</div>
-                <a
-                  href={selected.document_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-1 inline-flex items-center gap-1.5 font-medium text-amber-400 hover:underline"
-                >
-                  {selected.document_title} <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
     </div>
   );
 }

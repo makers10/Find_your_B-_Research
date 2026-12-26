@@ -3,146 +3,113 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowUpRight,
+  Activity,
   ExternalLink,
   FileText,
   Globe,
-  Search,
   ShieldAlert,
   Sparkles,
   TrendingUp,
 } from "lucide-react";
 import { EChartBox } from "@/components/EChartBox";
-import { DocumentItem, GetOverviewResponse, OpportunityItem, rpc } from "@/lib/rpc";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { GetOverviewResponse, OpportunityItem, rpc } from "@/lib/rpc";
 import type * as echarts from "echarts";
 
-export default function WhatIsHappeningPage() {
+export default function OverviewDashboardPage() {
   const [overview, setOverview] = useState<GetOverviewResponse | null>(null);
-  const [docs, setDocs] = useState<DocumentItem[]>([]);
-  const [topOpps, setTopOpps] = useState<OpportunityItem[]>([]);
-  const [search, setSearch] = useState("");
-  const [sourceType, setSourceType] = useState("");
+  const [topOpp, setTopOpp] = useState<OpportunityItem | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     rpc.getOverview()
-      .then((res) => {
-        setOverview(res);
-        setDocs(res.recent_documents);
-      })
+      .then((res) => setOverview(res))
       .catch((e) => setError(e instanceof Error ? e.message : "Backend not connected"));
     rpc.listOpportunities()
-      .then((res) => setTopOpps(res.opportunities.slice(0, 2)))
+      .then((res) => {
+        if (res.opportunities.length > 0) setTopOpp(res.opportunities[0]);
+      })
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    rpc.listDocuments({ search, source_type: sourceType, limit: 40 })
-      .then((res) => setDocs(res.documents))
-      .catch(() => {});
-  }, [search, sourceType]);
+  const hasTrends = (overview?.trends || []).length > 0;
+  const hasSources = (overview?.source_breakdown || []).some((s) => s.count > 0);
+  const hasIndustries = (overview?.industry_breakdown || []).some((i) => i.count > 0);
 
-  const trendOption: echarts.EChartsOption = useMemo(() => {
+  const velocityOption: echarts.EChartsOption = useMemo(() => {
     const months = Array.from(new Set((overview?.trends || []).map((t) => t.month)));
-    const industries = Array.from(new Set((overview?.trends || []).map((t) => t.industry))).slice(0, 4);
-    const palette = ["#f59e0b", "#38bdf8", "#10b981", "#a78bfa"];
-
+    const totals = months.map((m) =>
+      (overview?.trends || []).filter((t) => t.month === m).reduce((acc, t) => acc + t.count, 0)
+    );
     return {
-      backgroundColor: "transparent",
-      tooltip: {
-        trigger: "axis",
-        backgroundColor: "#0f141f",
-        borderColor: "#263044",
-        textStyle: { color: "#f8fafc", fontSize: 12 },
-      },
-      legend: {
-        data: industries,
-        textStyle: { color: "#94a3b8", fontSize: 11 },
-        top: 0,
-      },
-      grid: { left: 38, right: 16, top: 36, bottom: 26 },
-      xAxis: {
-        type: "category",
-        data: months,
-        axisLine: { lineStyle: { color: "#1f2738" } },
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-      },
-      yAxis: {
-        type: "value",
-        splitLine: { lineStyle: { color: "#1a2233", type: "dashed" } },
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-      },
-      series: industries.map((ind, idx) => ({
-        name: ind,
-        type: "line",
-        smooth: true,
-        symbol: "circle",
-        symbolSize: 7,
-        lineStyle: { width: 2.5, color: palette[idx % palette.length] },
-        itemStyle: { color: palette[idx % palette.length] },
-        areaStyle:
-          idx === 0
-            ? {
-                color: {
-                  type: "linear",
-                  x: 0,
-                  y: 0,
-                  x2: 0,
-                  y2: 1,
-                  colorStops: [
-                    { offset: 0, color: "rgba(245, 158, 11, 0.28)" },
-                    { offset: 1, color: "rgba(245, 158, 11, 0.0)" },
-                  ],
-                },
-              }
-            : undefined,
-        data: months.map(
-          (m) => overview?.trends.find((t) => t.month === m && t.industry === ind)?.count ?? 0
-        ),
-      })),
+      tooltip: { trigger: "axis" },
+      grid: { left: 36, right: 16, top: 18, bottom: 26 },
+      xAxis: { type: "category", boundaryGap: false, data: months },
+      yAxis: { type: "value", minInterval: 1 },
+      series: [
+        {
+          name: "Reports",
+          type: "line",
+          smooth: 0.35,
+          symbol: "circle",
+          symbolSize: 6,
+          lineStyle: { width: 2.5, color: "#ea580c" },
+          itemStyle: { color: "#ea580c" },
+          areaStyle: {
+            color: {
+              type: "linear",
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color: "rgba(234, 88, 12, 0.25)" },
+                { offset: 1, color: "rgba(234, 88, 12, 0.0)" },
+              ],
+            },
+          },
+          data: totals,
+        },
+      ],
     };
   }, [overview]);
 
-  const heatmapOption: echarts.EChartsOption = useMemo(() => {
-    const months = Array.from(new Set((overview?.heatmap || []).map((h) => h.month)));
-    const industries = Array.from(new Set((overview?.heatmap || []).map((h) => h.industry))).slice(0, 5);
-    const data = (overview?.heatmap || [])
-      .filter((h) => industries.includes(h.industry))
-      .map((h) => [months.indexOf(h.month), industries.indexOf(h.industry), h.intensity]);
-
+  const sourceBarOption: echarts.EChartsOption = useMemo(() => {
+    const items = (overview?.source_breakdown || []).slice(0, 6);
     return {
-      backgroundColor: "transparent",
-      tooltip: {
-        position: "top",
-        backgroundColor: "#0f141f",
-        borderColor: "#263044",
-        textStyle: { color: "#f8fafc", fontSize: 12 },
-      },
-      grid: { left: 135, right: 16, top: 12, bottom: 28 },
-      xAxis: {
-        type: "category",
-        data: months,
-        axisLabel: { color: "#94a3b8", fontSize: 11 },
-        axisLine: { show: false },
-      },
-      yAxis: {
-        type: "category",
-        data: industries,
-        axisLabel: { color: "#cbd5e1", fontSize: 11 },
-        axisLine: { show: false },
-      },
-      visualMap: {
-        min: 1,
-        max: 14,
-        show: false,
-        inRange: { color: ["#15803d", "#ca8a04", "#ea580c", "#dc2626"] },
-      },
+      tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
+      grid: { left: 125, right: 20, top: 10, bottom: 20 },
+      xAxis: { type: "value", minInterval: 1 },
+      yAxis: { type: "category", inverse: true, data: items.map((s) => s.name) },
       series: [
         {
-          type: "heatmap",
-          data,
-          label: { show: true, color: "#ffffff", fontSize: 11, fontWeight: 600 },
-          itemStyle: { borderColor: "#121723", borderWidth: 4, borderRadius: 6 },
+          type: "bar",
+          barMaxWidth: 18,
+          data: items.map((s) => s.count),
+          itemStyle: { color: "#ea580c", borderRadius: [0, 6, 6, 0] },
+        },
+      ],
+    };
+  }, [overview]);
+
+  const industryDonutOption: echarts.EChartsOption = useMemo(() => {
+    const items = overview?.industry_breakdown || [];
+    return {
+      tooltip: { trigger: "item" },
+      legend: { orient: "vertical", right: 8, top: "center" },
+      series: [
+        {
+          type: "pie",
+          radius: ["54%", "78%"],
+          center: ["34%", "50%"],
+          padAngle: 3,
+          itemStyle: { borderRadius: 6 },
+          label: { show: false },
+          data: items.map((i) => ({ name: i.name, value: i.count })),
         },
       ],
     };
@@ -150,283 +117,153 @@ export default function WhatIsHappeningPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header Row */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
-            What is happening? — Research Library &amp; Emerging Trends
-          </h1>
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Overview Dashboard</h1>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Executive summary of collected research, regulatory alerts, and scored opportunities.
+        </p>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-300">
-          Backend offline ({error}). Start the Go server on port 8080 connected to Neon to load live data.
-        </div>
+        <Alert>
+          <AlertDescription className="text-xs">
+            Backend offline ({error}). Start the Go server on port 8080 connected to Neon to load live metrics.
+          </AlertDescription>
+        </Alert>
       )}
 
-      {/* KPI Strip with Sparklines (NeuroSphere + RiskLattice hybrid) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <SparkKpiCard
-          label="Reports & Circulars"
-          value={overview?.kpis.total_documents ?? 0}
-          delta="+18%"
-          positive
-          color="#f59e0b"
-          spark={[12, 16, 14, 19, 24, 28, 35]}
-          icon={<FileText className="h-4 w-4 text-amber-400" />}
-        />
-        <SparkKpiCard
-          label="Active Sources"
-          value={overview?.kpis.active_sources ?? 6}
-          delta="24h Safe"
-          positive
-          color="#38bdf8"
-          spark={[6, 6, 6, 6, 6, 6, 6]}
-          icon={<Globe className="h-4 w-4 text-sky-400" />}
-        />
-        <SparkKpiCard
-          label="Regulatory Alerts"
-          value={overview?.kpis.regulatory_alerts ?? 0}
-          delta="+24%"
-          positive={false}
-          color="#fb7185"
-          spark={[5, 7, 6, 9, 12, 15, 19]}
-          icon={<ShieldAlert className="h-4 w-4 text-rose-400" />}
-        />
-        <SparkKpiCard
-          label="Avg Opportunity Score"
-          value={overview ? overview.kpis.avg_opportunity_score.toFixed(1) : "0.0"}
-          delta="+12%"
-          positive
-          color="#10b981"
-          spark={[68, 71, 74, 73, 78, 80, 81.4]}
-          icon={<TrendingUp className="h-4 w-4 text-emerald-400" />}
-        />
+      {/* 5 KPI Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <KpiCard label="Total Reports" value={overview?.kpis.total_documents ?? 0} icon={<FileText className="h-4 w-4 text-primary" />} pct={72} />
+        <KpiCard label="Active Sources" value={overview?.kpis.active_sources ?? 0} icon={<Globe className="h-4 w-4 text-sky-500" />} pct={100} />
+        <KpiCard label="Regulatory Alerts" value={overview?.kpis.regulatory_alerts ?? 0} icon={<ShieldAlert className="h-4 w-4 text-rose-500" />} pct={45} />
+        <KpiCard label="Opportunities" value={overview?.kpis.active_opportunities ?? 0} icon={<Activity className="h-4 w-4 text-violet-500" />} pct={60} />
+        <KpiCard label="Avg Score (S)" value={overview ? overview.kpis.avg_opportunity_score.toFixed(1) : "0.0"} icon={<TrendingUp className="h-4 w-4 text-emerald-500" />} pct={overview?.kpis.avg_opportunity_score ?? 0} />
       </div>
 
-      {/* NeuroSphere Grid: Velocity Chart + AI Recommendations & Connected Sources */}
+      {/* Main Velocity Chart + AI Insight Card */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5 lg:col-span-8">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Predictive Research Velocity</h2>
-              <p className="text-xs text-slate-400">12-month signal acceleration across sectors</p>
-            </div>
-            <span className="rounded-lg border border-[#1f2738] bg-[#0d111a] px-3 py-1 text-xs text-slate-300">
-              Last 12 Months
-            </span>
-          </div>
-          <EChartBox option={trendOption} height={290} />
-        </div>
+        <Card className="lg:col-span-8">
+          <CardHeader>
+            <CardTitle className="text-sm">Research Velocity Over Time</CardTitle>
+            <CardDescription className="text-xs">
+              Monthly publications ingested across monitored firms &amp; regulators
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <EChartBox option={velocityOption} height={260} isEmpty={!hasTrends} />
+          </CardContent>
+        </Card>
 
-        <div className="flex flex-col gap-4 lg:col-span-4">
-          {/* AI Recommendations (NeuroSphere right rail) */}
-          <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-1.5 text-sm font-semibold text-white">
-                <Sparkles className="h-4 w-4 text-amber-400" /> AI Top Signals
-              </h2>
-              <Link href="/opportunities" className="text-xs text-amber-400 hover:underline">
-                See All →
-              </Link>
-            </div>
-            <div className="space-y-3">
-              {topOpps.map((o) => (
-                <Link
-                  key={o.id}
-                  href={`/opportunities/${o.id}`}
-                  className="block rounded-xl border border-[#1f2738] bg-[#0d111a] p-3.5 transition hover:border-amber-500/40"
-                >
-                  <div className="text-xs font-medium text-white line-clamp-2">{o.title}</div>
-                  <div className="mt-2.5 flex items-center justify-between">
-                    <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                      {o.opportunity_score.toFixed(0)}/100 ↑
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-400">
-                      View Details <ArrowUpRight className="h-3.5 w-3.5" />
-                    </span>
+        <Card className="lg:col-span-4">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
+              <Sparkles className="h-4 w-4" /> AI Insight
+            </CardTitle>
+            {topOpp && <Badge variant="secondary">{topOpp.opportunity_score.toFixed(0)}/100</Badge>}
+          </CardHeader>
+          <CardContent className="pt-2">
+            {topOpp ? (
+              <div className="space-y-3">
+                <div className="text-sm font-semibold">{topOpp.title}</div>
+                <p className="text-xs leading-relaxed text-muted-foreground line-clamp-4">{topOpp.bottom_line}</p>
+                <div className="space-y-1.5 pt-2">
+                  <div className="flex justify-between text-[11px] text-muted-foreground">
+                    <span>Opportunity Score</span>
+                    <span className="font-semibold text-primary">{topOpp.opportunity_score.toFixed(1)}%</span>
                   </div>
-                </Link>
-              ))}
-            </div>
-          </div>
-
-          {/* Connected Sources Strip (NeuroSphere style) */}
-          <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white">Connected Publishers</span>
-              <span className="text-[11px] text-emerald-400">6 Active</span>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {["RBI", "SEBI", "MeitY", "McKinsey", "BCG", "Capgemini"].map((name) => (
-                <span
-                  key={name}
-                  className="rounded-lg border border-[#1f2738] bg-[#0d111a] px-2.5 py-1 text-[11px] font-medium text-slate-300"
+                  <Progress value={topOpp.opportunity_score} />
+                </div>
+                <Link
+                  href={`/opportunities/${topOpp.id}`}
+                  className={buttonVariants({ size: "sm", className: "w-full" })}
                 >
-                  {name}
-                </span>
-              ))}
-            </div>
-          </div>
-        </div>
+                  View Full Analysis →
+                </Link>
+              </div>
+            ) : (
+              <p className="py-6 text-xs text-muted-foreground">
+                No scored opportunities yet. Sync sources to generate insights.
+              </p>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
-      {/* RiskLattice Sector Intensity Heatmap */}
-      <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-white">Sector Exposure &amp; Trend Heatmap</h2>
-            <p className="text-xs text-slate-400">Monthly signal density across consulting &amp; regulatory feeds</p>
-          </div>
-          <div className="flex items-center gap-3 text-[11px] text-slate-400">
-            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-600" /> Low</span>
-            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-yellow-600" /> Moderate</span>
-            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-orange-600" /> High</span>
-            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-red-600" /> Surge</span>
-          </div>
-        </div>
-        <EChartBox option={heatmapOption} height={220} />
-      </div>
+      {/* Bottom Row */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <Card className="lg:col-span-4">
+          <CardHeader>
+            <CardTitle className="text-sm">Reports by Source</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <EChartBox option={sourceBarOption} height={220} isEmpty={!hasSources} />
+          </CardContent>
+        </Card>
 
-      {/* Research Library Table (LXIUM clean activity table style) */}
-      <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-white">Research Library</h2>
-            <p className="text-xs text-slate-400">
-              Deduplicated reports &amp; regulatory circulars with direct links to original sources.
-            </p>
-          </div>
+        <Card className="lg:col-span-4">
+          <CardHeader>
+            <CardTitle className="text-sm">Documents by Industry</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <EChartBox option={industryDonutOption} height={220} isEmpty={!hasIndustries} />
+          </CardContent>
+        </Card>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search report or publisher..."
-                className="rounded-lg border border-[#1f2738] bg-[#090b10] py-1.5 pl-8 pr-3 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
-              />
-            </div>
-            <select
-              value={sourceType}
-              onChange={(e) => setSourceType(e.target.value)}
-              className="rounded-lg border border-[#1f2738] bg-[#090b10] px-3 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
-            >
-              <option value="">All Sources</option>
-              <option value="regulator">Regulators (RBI / SEBI / MeitY)</option>
-              <option value="consulting">Consulting (McKinsey / BCG / Capgemini)</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#1f2738] text-slate-400">
-              <tr>
-                <th className="py-2.5 pr-4 font-medium">Report / Circular</th>
-                <th className="py-2.5 pr-4 font-medium">Publisher</th>
-                <th className="py-2.5 pr-4 font-medium">Industry</th>
-                <th className="py-2.5 pr-4 font-medium">Type</th>
-                <th className="py-2.5 pr-4 font-medium">Published</th>
-                <th className="py-2.5 text-right font-medium">Source</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1a2233]">
-              {docs.map((doc) => (
-                <tr key={doc.id} className="transition hover:bg-[#171e2e]">
-                  <td className="max-w-md py-3 pr-4 font-medium text-slate-100">{doc.title}</td>
-                  <td className="py-3 pr-4 text-slate-300">{doc.source_name}</td>
-                  <td className="py-3 pr-4">
-                    <span className="rounded-md bg-[#1a2234] px-2 py-0.5 text-[11px] text-slate-200">
-                      {doc.industry}
-                    </span>
-                  </td>
-                  <td className="py-3 pr-4">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                        doc.source_type === "regulator"
-                          ? "bg-rose-500/15 text-rose-300"
-                          : "bg-sky-500/15 text-sky-300"
-                      }`}
-                    >
-                      {doc.doc_type}
-                    </span>
-                  </td>
-                  <td className="py-3 pr-4 text-slate-400">{doc.published_at}</td>
-                  <td className="py-3 text-right">
-                    <a
-                      href={doc.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-amber-400 hover:underline"
-                    >
-                      Read <ExternalLink className="h-3 w-3" />
-                    </a>
-                  </td>
-                </tr>
+        <Card className="lg:col-span-4">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <CardTitle className="text-sm">Recent Ingestions</CardTitle>
+            <Link href="/research" className="text-xs text-primary hover:underline">
+              View All
+            </Link>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2.5 text-xs">
+              {(overview?.recent_documents || []).slice(0, 5).map((d) => (
+                <div key={d.id} className="flex items-center justify-between gap-2 border-b border-border pb-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{d.title}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {d.source_name} • {d.published_at}
+                    </div>
+                  </div>
+                  <a href={d.url} target="_blank" rel="noreferrer" className="shrink-0 text-primary hover:underline">
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
+              {(overview?.recent_documents || []).length === 0 && (
+                <div className="py-8 text-center text-muted-foreground">No reports ingested yet.</div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
       </div>
     </div>
   );
 }
 
-function SparkKpiCard({
+function KpiCard({
   label,
   value,
-  delta,
-  positive,
-  color,
-  spark,
   icon,
+  pct,
 }: {
   label: string;
   value: string | number;
-  delta: string;
-  positive: boolean;
-  color: string;
-  spark: number[];
   icon: React.ReactNode;
+  pct: number;
 }) {
-  const sparkOpt: echarts.EChartsOption = {
-    grid: { left: 0, right: 0, top: 4, bottom: 2 },
-    xAxis: { type: "category", show: false, data: spark.map((_, i) => i) },
-    yAxis: { type: "value", show: false },
-    series: [
-      {
-        type: "line",
-        smooth: true,
-        showSymbol: false,
-        lineStyle: { width: 2, color },
-        areaStyle: { color: `${color}22` },
-        data: spark,
-      },
-    ],
-  };
-
   return (
-    <div className="rounded-2xl border border-[#1f2738] bg-[#121723] p-4">
-      <div className="flex items-center justify-between">
-        <span className="text-xs text-slate-400">{label}</span>
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <CardDescription className="text-xs">{label}</CardDescription>
         {icon}
-      </div>
-      <div className="mt-2 flex items-baseline justify-between gap-2">
-        <span className="text-2xl font-bold text-white">{value}</span>
-        <span
-          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-            positive ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"
-          }`}
-        >
-          {delta}
-        </span>
-      </div>
-      <div className="mt-2">
-        <EChartBox option={sparkOpt} height={34} />
-      </div>
-    </div>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <div className="text-2xl font-bold">{value}</div>
+        <Progress value={Math.min(100, Math.max(0, pct))} className="h-1.5" />
+      </CardContent>
+    </Card>
   );
 }
