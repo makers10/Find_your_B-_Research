@@ -11,7 +11,6 @@ import {
   Database,
   Flame,
   GitFork,
-  Layers,
   Moon,
   Scale,
   Search,
@@ -83,14 +82,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen bg-background text-foreground">
       {/* Left Sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar p-4 text-sidebar-foreground lg:flex">
-        <div className="flex items-center gap-3 px-2 pb-4 pt-1">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/15 text-primary ring-1 ring-primary/30">
-            <Layers className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="text-sm font-bold tracking-tight">B$ Research</div>
-            <div className="text-[11px] text-muted-foreground">Intelligence Engine</div>
-          </div>
+        <div className="px-2 pb-4 pt-1">
+          <Link
+            href="/"
+            className="flex w-full items-center justify-center rounded-xl bg-white p-3 shadow-sm ring-1 ring-border"
+          >
+            <img
+              src="/logo.png"
+              alt="Find your Billion$ Research"
+              className="h-auto w-full max-w-[190px] object-contain"
+            />
+          </Link>
         </div>
 
         <Separator className="mb-4" />
@@ -132,8 +134,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <header className="sticky top-0 z-30 border-b border-border bg-background/90 px-6 py-3 backdrop-blur">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
             <div className="flex items-center gap-2 lg:hidden">
-              <Layers className="h-5 w-5 text-primary" />
-              <span className="text-sm font-bold">B$ Research</span>
+              <Link href="/" className="rounded-lg bg-white/95 p-1">
+                <img
+                  src="/logo.png"
+                  alt="Find your Billion$ Research"
+                  className="h-8 w-auto object-contain"
+                />
+              </Link>
             </div>
 
             <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-md">
