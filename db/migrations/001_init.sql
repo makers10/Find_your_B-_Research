@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS sources (
     feed_url TEXT NOT NULL,
     base_url TEXT NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    crawl_interval_hours INT NOT NULL DEFAULT 24,
+    crawl_interval_hours INT NOT NULL DEFAULT 168,
     last_crawled_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -83,9 +83,12 @@ CREATE TABLE IF NOT EXISTS research_analysis (
     evidence_quote TEXT NOT NULL,
     page_section TEXT,
     claim_type TEXT NOT NULL DEFAULT 'fact' CHECK (claim_type IN ('fact', 'inference', 'hypothesis')),
+    active_organizations TEXT[] NOT NULL DEFAULT '{}',
     embedding vector(1536),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE research_analysis ADD COLUMN IF NOT EXISTS active_organizations TEXT[] NOT NULL DEFAULT '{}';
 
 CREATE INDEX IF NOT EXISTS idx_research_analysis_industry ON research_analysis (industry);
 CREATE INDEX IF NOT EXISTS idx_research_analysis_urgency ON research_analysis (urgency_level);
@@ -137,7 +140,23 @@ VALUES
     ('MeitY / PIB Releases', 'meity-pib', 'pib.gov.in', 'regulator', 'rss', 'https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3', 'https://pib.gov.in', 24),
     ('McKinsey Insights', 'mckinsey-insights', 'www.mckinsey.com', 'consulting', 'rss', 'https://www.mckinsey.com/insights/rss', 'https://www.mckinsey.com', 24),
     ('BCG Insights', 'bcg-insights', 'www.bcg.com', 'consulting', 'html', 'https://www.bcg.com/publications', 'https://www.bcg.com', 24),
-    ('Capgemini Research', 'capgemini-research', 'www.capgemini.com', 'consulting', 'html', 'https://www.capgemini.com/insights/research-library/', 'https://www.capgemini.com', 24)
+    ('Capgemini Research', 'capgemini-research', 'www.capgemini.com', 'consulting', 'html', 'https://www.capgemini.com/insights/research-library/', 'https://www.capgemini.com', 24),
+    ('J.P. Morgan Insights', 'jpmorgan-insights', 'www.jpmorgan.com', 'industry', 'html', 'https://www.jpmorgan.com/insights', 'https://www.jpmorgan.com', 24),
+    ('BlackRock Investment Institute', 'blackrock-bii', 'www.blackrock.com', 'industry', 'html', 'https://www.blackrock.com/corporate/insights/blackrock-investment-institute/publications', 'https://www.blackrock.com', 24),
+    ('Deloitte Insights', 'deloitte-insights', 'www.deloitte.com', 'consulting', 'html', 'https://www.deloitte.com/us/en/insights.html', 'https://www.deloitte.com', 24),
+    ('EY Insights', 'ey-insights', 'www.ey.com', 'consulting', 'html', 'https://www.ey.com/en_gl/insights', 'https://www.ey.com', 24),
+    ('Bain & Company Insights', 'bain-insights', 'www.bain.com', 'consulting', 'html', 'https://www.bain.com/insights/', 'https://www.bain.com', 24),
+    ('Accenture Research', 'accenture-research', 'www.accenture.com', 'consulting', 'html', 'https://www.accenture.com/en/insights-index', 'https://www.accenture.com', 168),
+    ('KPMG Insights', 'kpmg-insights', 'kpmg.com', 'consulting', 'html', 'https://kpmg.com/xx/en/our-insights.html', 'https://kpmg.com', 168),
+    ('Google Research', 'google-research', 'research.google', 'industry', 'html', 'https://research.google/blog/', 'https://research.google', 168),
+    ('Meta Engineering', 'meta-engineering', 'engineering.fb.com', 'industry', 'rss', 'https://engineering.fb.com/feed/', 'https://engineering.fb.com', 168),
+    ('Microsoft Research', 'microsoft-research', 'www.microsoft.com', 'industry', 'rss', 'https://www.microsoft.com/en-us/research/feed/', 'https://www.microsoft.com', 168),
+    ('Netflix TechBlog', 'netflix-techblog', 'netflixtechblog.com', 'industry', 'rss', 'https://netflixtechblog.com/feed', 'https://netflixtechblog.com', 168),
+    ('Palantir Blog', 'palantir-blog', 'blog.palantir.com', 'industry', 'rss', 'https://blog.palantir.com/feed', 'https://blog.palantir.com', 168),
+    ('NVIDIA Developer Blog', 'nvidia-blog', 'developer.nvidia.com', 'industry', 'rss', 'https://developer.nvidia.com/blog/feed/', 'https://developer.nvidia.com', 168),
+    ('AWS Machine Learning', 'aws-ml-blog', 'aws.amazon.com', 'industry', 'rss', 'https://aws.amazon.com/blogs/machine-learning/feed/', 'https://aws.amazon.com', 168),
+    ('OpenAI News & Research', 'openai-news', 'openai.com', 'industry', 'rss', 'https://openai.com/news/rss.xml', 'https://openai.com', 168),
+    ('SpaceX Updates', 'spacex-updates', 'www.spacex.com', 'industry', 'html', 'https://www.spacex.com/updates/', 'https://www.spacex.com', 168)
 ON CONFLICT (slug) DO NOTHING;
 
 INSERT INTO source_policies (source_id, domain, crawl_delay_seconds, respect_robots)

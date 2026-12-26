@@ -83,6 +83,7 @@ export interface PainPointItem {
   evidence_quote: string;
   page_section: string;
   claim_type: "fact" | "inference" | "hypothesis";
+  active_organizations: string[];
   created_at: string;
 }
 

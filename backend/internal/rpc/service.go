@@ -261,10 +261,11 @@ type PainPointItem struct {
 	RegulatoryJurisdiction string `json:"regulatory_jurisdiction"`
 	RegulatoryDeadline     string `json:"regulatory_deadline"`
 	UrgencyLevel           string `json:"urgency_level"`
-	EvidenceQuote          string `json:"evidence_quote"`
-	PageSection            string `json:"page_section"`
-	ClaimType              string `json:"claim_type"`
-	CreatedAt              string `json:"created_at"`
+	EvidenceQuote          string   `json:"evidence_quote"`
+	PageSection            string   `json:"page_section"`
+	ClaimType              string   `json:"claim_type"`
+	ActiveOrganizations    []string `json:"active_organizations"`
+	CreatedAt              string   `json:"created_at"`
 }
 
 type CostCenterStat struct {
@@ -288,7 +289,7 @@ func (s *Service) ListPainPoints(ctx context.Context, req *connect.Request[ListP
 		SELECT a.id, a.report_id, s.name, r.title, r.url, a.industry, a.buyer_persona,
 		       a.pain_point, a.cost_center, COALESCE(a.hard_stat, ''), COALESCE(a.regulatory_trigger, ''),
 		       COALESCE(a.regulatory_jurisdiction, ''), COALESCE(TO_CHAR(a.regulatory_deadline, 'YYYY-MM-DD'), ''),
-		       a.urgency_level, a.evidence_quote, COALESCE(a.page_section, ''), a.claim_type, a.created_at
+		       a.urgency_level, a.evidence_quote, COALESCE(a.page_section, ''), a.claim_type, COALESCE(a.active_organizations, '{}'), a.created_at
 		FROM research_analysis a
 		JOIN research_reports r ON r.id = a.report_id
 		JOIN sources s ON s.id = r.source_id
@@ -313,7 +314,7 @@ func (s *Service) ListPainPoints(ctx context.Context, req *connect.Request[ListP
 			&p.ID, &p.DocumentID, &p.SourceName, &p.DocumentTitle, &p.DocumentURL, &p.Industry, &p.BuyerPersona,
 			&p.PainPoint, &p.CostCenter, &p.HardStat, &p.RegulatoryTrigger,
 			&p.RegulatoryJurisdiction, &p.RegulatoryDeadline,
-			&p.UrgencyLevel, &p.EvidenceQuote, &p.PageSection, &p.ClaimType, &created,
+			&p.UrgencyLevel, &p.EvidenceQuote, &p.PageSection, &p.ClaimType, &p.ActiveOrganizations, &created,
 		); err == nil {
 			p.CreatedAt = created.Format("2006-01-02")
 			resp.PainPoints = append(resp.PainPoints, p)
@@ -446,7 +447,7 @@ func (s *Service) GetOpportunityDetail(ctx context.Context, req *connect.Request
 		SELECT a.id, a.report_id, s.name, r.title, r.url, a.industry, a.buyer_persona,
 		       a.pain_point, a.cost_center, COALESCE(a.hard_stat, ''), COALESCE(a.regulatory_trigger, ''),
 		       COALESCE(a.regulatory_jurisdiction, ''), COALESCE(TO_CHAR(a.regulatory_deadline, 'YYYY-MM-DD'), ''),
-		       a.urgency_level, a.evidence_quote, COALESCE(a.page_section, ''), a.claim_type, a.created_at
+		       a.urgency_level, a.evidence_quote, COALESCE(a.page_section, ''), a.claim_type, COALESCE(a.active_organizations, '{}'), a.created_at
 		FROM research_analysis a
 		JOIN opportunity_signals os ON os.analysis_id = a.id
 		JOIN research_reports r ON r.id = a.report_id
@@ -464,7 +465,7 @@ func (s *Service) GetOpportunityDetail(ctx context.Context, req *connect.Request
 				&p.ID, &p.DocumentID, &p.SourceName, &p.DocumentTitle, &p.DocumentURL, &p.Industry, &p.BuyerPersona,
 				&p.PainPoint, &p.CostCenter, &p.HardStat, &p.RegulatoryTrigger,
 				&p.RegulatoryJurisdiction, &p.RegulatoryDeadline,
-				&p.UrgencyLevel, &p.EvidenceQuote, &p.PageSection, &p.ClaimType, &created,
+				&p.UrgencyLevel, &p.EvidenceQuote, &p.PageSection, &p.ClaimType, &p.ActiveOrganizations, &created,
 			); err == nil {
 				p.CreatedAt = created.Format("2006-01-02")
 				ev = append(ev, p)

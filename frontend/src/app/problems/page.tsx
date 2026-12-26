@@ -157,6 +157,14 @@ export default function PainPointExplorerPage() {
                     {selected.document_title} <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>
+                {selected.active_organizations && selected.active_organizations.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[11px] text-muted-foreground">Active Orgs / Startups:</span>
+                    {selected.active_organizations.map((org) => (
+                      <Badge key={org} variant="outline">{org}</Badge>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </CardContent>

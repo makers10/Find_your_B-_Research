@@ -34,7 +34,7 @@ func Load() *Config {
 		OpenRouterModelTriage:    getEnv("OPENROUTER_MODEL_TRIAGE", "nvidia/nemotron-3.5-lightning:free"),
 		OpenRouterModelAnalyst:   getEnv("OPENROUTER_MODEL_ANALYST", "nvidia/nemotron-3.5-lightning:free"),
 		OpenRouterEmbeddingModel: getEnv("OPENROUTER_EMBEDDING_MODEL", "openai/text-embedding-3-small"),
-		CrawlIntervalHours:       getEnvInt("CRAWL_INTERVAL_HOURS", 24),
+		CrawlIntervalHours:       getEnvInt("CRAWL_INTERVAL_HOURS", 168),
 		RequestDelayMS:           delay,
 		CrawlerContactEmail:      getEnv("CRAWLER_CONTACT_EMAIL", "research-bot@example.com"),
 		Port:                     getEnv("PORT", "8080"),

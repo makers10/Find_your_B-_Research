@@ -48,9 +48,10 @@ type ExtractedPainPoint struct {
 	RegulatoryJurisdiction string `json:"regulatory_jurisdiction"`
 	RegulatoryDeadline     string `json:"regulatory_deadline"` // YYYY-MM-DD or ""
 	UrgencyLevel           string `json:"urgency_level"`       // critical | watch | low
-	EvidenceQuote          string `json:"evidence_quote"`
-	PageSection            string `json:"page_section"`
-	ClaimType              string `json:"claim_type"` // fact | inference | hypothesis
+	EvidenceQuote          string   `json:"evidence_quote"`
+	PageSection            string   `json:"page_section"`
+	ClaimType              string   `json:"claim_type"` // fact | inference | hypothesis
+	ActiveOrganizations    []string `json:"active_organizations"`
 }
 
 type OpportunityCandidate struct {
@@ -218,7 +219,8 @@ Output ONLY valid JSON matching this schema:
       "urgency_level": "critical | watch | low",
       "evidence_quote": "Exact quote from text",
       "page_section": "Page or section reference",
-      "claim_type": "fact | inference | hypothesis"
+      "claim_type": "fact | inference | hypothesis",
+      "active_organizations": ["Big tech firms or startups explicitly named in text as working on this problem"]
     }
   ],
   "opportunity": {

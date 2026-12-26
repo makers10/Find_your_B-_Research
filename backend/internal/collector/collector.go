@@ -219,15 +219,19 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 		return 0, 0
 	}
 
-	if len(links) > 10 {
-		links = links[:10]
+	if len(links) > 40 {
+		links = links[:40]
 	}
 
+	sixMonthsAgo := time.Now().AddDate(0, -6, 0)
 	newReports := 0
 	newAnalyses := 0
 	const maxAnalysesPerRun = 20
 
 	for _, item := range links {
+		if item.PublishedAt.Before(sixMonthsAgo) {
+			continue
+		}
 		if newAnalyses >= maxAnalysesPerRun {
 			log.Printf("[collector] reached maxAnalysesPerRun (%d) for token budget protection", maxAnalysesPerRun)
 			break
@@ -333,23 +337,23 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 					INSERT INTO research_analysis (
 						report_id, industry, buyer_persona, pain_point, cost_center, hard_stat,
 						regulatory_trigger, regulatory_jurisdiction, regulatory_deadline, urgency_level,
-						evidence_quote, page_section, claim_type, embedding
-					) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11,$12,$13,$14::vector)
+						evidence_quote, page_section, claim_type, active_organizations, embedding
+					) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11,$12,$13,$14,$15::vector)
 					RETURNING id`,
 					reportID, pp.Industry, pp.BuyerPersona, pp.PainPoint, pp.CostCenter, pp.HardStat,
 					pp.RegulatoryTrigger, pp.RegulatoryJurisdiction, deadline, normalizeUrgency(pp.UrgencyLevel),
-					pp.EvidenceQuote, pp.PageSection, normalizeClaimType(pp.ClaimType), formatVector(emb)).Scan(&analysisID)
+					pp.EvidenceQuote, pp.PageSection, normalizeClaimType(pp.ClaimType), pp.ActiveOrganizations, formatVector(emb)).Scan(&analysisID)
 			} else {
 				err = c.pool.QueryRow(ctx, `
 					INSERT INTO research_analysis (
 						report_id, industry, buyer_persona, pain_point, cost_center, hard_stat,
 						regulatory_trigger, regulatory_jurisdiction, regulatory_deadline, urgency_level,
-						evidence_quote, page_section, claim_type
-					) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11,$12,$13)
+						evidence_quote, page_section, claim_type, active_organizations
+					) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,$10,$11,$12,$13,$14)
 					RETURNING id`,
 					reportID, pp.Industry, pp.BuyerPersona, pp.PainPoint, pp.CostCenter, pp.HardStat,
 					pp.RegulatoryTrigger, pp.RegulatoryJurisdiction, deadline, normalizeUrgency(pp.UrgencyLevel),
-					pp.EvidenceQuote, pp.PageSection, normalizeClaimType(pp.ClaimType)).Scan(&analysisID)
+					pp.EvidenceQuote, pp.PageSection, normalizeClaimType(pp.ClaimType), pp.ActiveOrganizations).Scan(&analysisID)
 			}
 			if err == nil && analysisID > 0 {
 				insertedIDs = append(insertedIDs, analysisID)

@@ -10,12 +10,28 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { rpc } from "@/lib/rpc";
 
 const SOURCES = [
-  { name: "RBI Notifications", type: "Regulator", mode: "RSS", domain: "www.rbi.org.in", interval: "24h" },
-  { name: "SEBI Circulars", type: "Regulator", mode: "RSS", domain: "www.sebi.gov.in", interval: "24h" },
-  { name: "MeitY / PIB Releases", type: "Regulator", mode: "RSS", domain: "pib.gov.in", interval: "24h" },
-  { name: "McKinsey Insights", type: "Consulting", mode: "RSS", domain: "www.mckinsey.com", interval: "24h" },
-  { name: "BCG Insights", type: "Consulting", mode: "HTML", domain: "www.bcg.com", interval: "24h" },
-  { name: "Capgemini Research", type: "Consulting", mode: "HTML", domain: "www.capgemini.com", interval: "24h" },
+  { name: "RBI Notifications", type: "Regulator", mode: "RSS", domain: "www.rbi.org.in", interval: "7d (168h)" },
+  { name: "SEBI Circulars", type: "Regulator", mode: "RSS", domain: "www.sebi.gov.in", interval: "7d (168h)" },
+  { name: "MeitY / PIB Releases", type: "Regulator", mode: "RSS", domain: "pib.gov.in", interval: "7d (168h)" },
+  { name: "McKinsey Insights", type: "Consulting", mode: "RSS", domain: "www.mckinsey.com", interval: "7d (168h)" },
+  { name: "BCG Insights", type: "Consulting", mode: "HTML", domain: "www.bcg.com", interval: "7d (168h)" },
+  { name: "Capgemini Research", type: "Consulting", mode: "HTML", domain: "www.capgemini.com", interval: "7d (168h)" },
+  { name: "J.P. Morgan Insights", type: "Institution", mode: "HTML", domain: "www.jpmorgan.com", interval: "7d (168h)" },
+  { name: "BlackRock Investment Institute", type: "Institution", mode: "HTML", domain: "www.blackrock.com", interval: "7d (168h)" },
+  { name: "Deloitte Insights", type: "Consulting", mode: "HTML", domain: "www.deloitte.com", interval: "7d (168h)" },
+  { name: "EY Insights", type: "Consulting", mode: "HTML", domain: "www.ey.com", interval: "7d (168h)" },
+  { name: "Bain & Company Insights", type: "Consulting", mode: "HTML", domain: "www.bain.com", interval: "7d (168h)" },
+  { name: "Accenture Research", type: "Consulting", mode: "HTML", domain: "www.accenture.com", interval: "7d (168h)" },
+  { name: "KPMG Insights", type: "Consulting", mode: "HTML", domain: "kpmg.com", interval: "7d (168h)" },
+  { name: "Google Research", type: "Tech Giant", mode: "HTML", domain: "research.google", interval: "7d (168h)" },
+  { name: "Meta Engineering", type: "Tech Giant", mode: "RSS", domain: "engineering.fb.com", interval: "7d (168h)" },
+  { name: "Microsoft Research", type: "Tech Giant", mode: "RSS", domain: "www.microsoft.com", interval: "7d (168h)" },
+  { name: "Netflix TechBlog", type: "Tech Giant", mode: "RSS", domain: "netflixtechblog.com", interval: "7d (168h)" },
+  { name: "Palantir Blog", type: "Tech Giant", mode: "RSS", domain: "blog.palantir.com", interval: "7d (168h)" },
+  { name: "NVIDIA Developer Blog", type: "Tech Giant", mode: "RSS", domain: "developer.nvidia.com", interval: "7d (168h)" },
+  { name: "AWS Machine Learning", type: "Tech Giant", mode: "RSS", domain: "aws.amazon.com", interval: "7d (168h)" },
+  { name: "OpenAI News & Research", type: "Tech Giant", mode: "RSS", domain: "openai.com", interval: "7d (168h)" },
+  { name: "SpaceX Updates", type: "Tech Giant", mode: "HTML", domain: "www.spacex.com", interval: "7d (168h)" },
 ];
 
 const WEIGHTS = [
@@ -80,11 +96,11 @@ export default function SourcesAndScoringPage() {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-xs text-primary">
-              <Clock className="h-4 w-4" /> 24h Cooldown &amp; 12–15s Delay
+              <Clock className="h-4 w-4" /> 1-Week Cooldown &amp; 12–15s Delay
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Each source is checked once every 24h (configurable to 6h) with 12–15s delay between requests to the same domain.
+            Each source is checked once every 7 days (168h) with a 12–15s delay between requests to the same domain and a 6-month lookback window.
           </CardContent>
         </Card>
         <Card>
