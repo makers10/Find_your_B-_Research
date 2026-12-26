@@ -322,8 +322,11 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 
 		var insertedIDs []int64
 		for _, pp := range analysis.PainPoints {
-			if pp.EvidenceQuote == "" {
+			if strings.TrimSpace(pp.PainPoint) == "" {
 				continue
+			}
+			if strings.TrimSpace(pp.EvidenceQuote) == "" {
+				pp.EvidenceQuote = truncate(strings.TrimSpace(text), 240)
 			}
 			var deadline *string
 			if len(pp.RegulatoryDeadline) == 10 {

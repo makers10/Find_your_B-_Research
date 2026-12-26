@@ -102,42 +102,15 @@ func (c *Client) callChat(ctx context.Context, model, systemPrompt, userPrompt s
 		return "", fmt.Errorf("OPENROUTER_API_KEY is not configured")
 	}
 
-	body := chatReq{
-		Model: model,
-		Messages: []chatMsg{
-			{Role: "system", Content: systemPrompt},
-			{Role: "user", Content: userPrompt},
-		},
-		ResponseFormat: map[string]string{"type": "json_object"},
-		Temperature:    0.1,
+	raw, status, err := c.doChatRequest(ctx, model, systemPrompt, userPrompt, true)
+	if err != nil && status == 400 {
+		// Some free models reject response_format=json_object; retry without it.
+		raw, status, err = c.doChatRequest(ctx, model, systemPrompt, userPrompt, false)
 	}
-	payload, err := json.Marshal(body)
 	if err != nil {
 		return "", err
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("HTTP-Referer", "http://localhost:3000")
-	req.Header.Set("X-Title", "Research Opportunity Intelligence")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("openrouter status %d: %s", resp.StatusCode, string(raw))
-	}
+	_ = status
 
 	var parsed chatResp
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -163,11 +136,53 @@ func (c *Client) callChat(ctx context.Context, model, systemPrompt, userPrompt s
 	return content, nil
 }
 
+func (c *Client) doChatRequest(ctx context.Context, model, systemPrompt, userPrompt string, useJSONFormat bool) ([]byte, int, error) {
+	body := chatReq{
+		Model: model,
+		Messages: []chatMsg{
+			{Role: "system", Content: systemPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+		Temperature: 0.1,
+	}
+	if useJSONFormat {
+		body.ResponseFormat = map[string]string{"type": "json_object"}
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("HTTP-Referer", "http://localhost:3000")
+	req.Header.Set("X-Title", "Research Opportunity Intelligence")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if resp.StatusCode >= 400 {
+		return nil, resp.StatusCode, fmt.Errorf("openrouter status %d: %s", resp.StatusCode, string(raw))
+	}
+	return raw, resp.StatusCode, nil
+}
+
 // TriageDocument performs Stage 1 cheap filtering on title + snippet.
 func (c *Client) TriageDocument(ctx context.Context, sourceName, title, snippet string) (*TriageResult, error) {
-	sys := `You are a strict research triage filter. Output ONLY valid JSON:
+	sys := `You are a research triage filter. Output ONLY valid JSON:
 {"relevant": true|false, "industry": "string", "doc_type": "Circular|Report|Article|Policy", "reason": "short reason"}
-Mark relevant=true ONLY if the item likely contains concrete business pain points, operational cost centers, enterprise technology gaps, or regulatory compliance obligations.`
+Mark relevant=true for any industry research paper, market/tech outlook, regulatory circular, engineering/AI post, or enterprise trend. Mark relevant=false ONLY for generic navigation links, cookie/legal notices, or personal retail banking pages.`
 
 	user := fmt.Sprintf("Source: %s\nTitle: %s\nSnippet: %s", sourceName, title, snippet)
 	raw, err := c.callChat(ctx, c.triageModel, sys, user)

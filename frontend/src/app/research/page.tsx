@@ -54,15 +54,16 @@ export default function ResearchMonitorPage() {
         </Alert>
       )}
 
-      <Card className="grid min-h-[620px] grid-cols-1 overflow-hidden p-0 lg:grid-cols-12">
+      <Card className="grid min-h-[560px] grid-cols-1 overflow-hidden p-0 lg:h-[calc(100vh-11rem)] lg:grid-cols-12">
         {/* Pane 1: Quick Filters */}
-        <aside className="border-b border-border bg-muted/40 p-4 lg:col-span-3 lg:border-b-0 lg:border-r">
+        <aside className="overflow-y-auto border-b border-border bg-muted/40 p-4 lg:col-span-3 lg:border-b-0 lg:border-r">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Source Type</div>
           <div className="mt-2 space-y-1 text-xs">
             {[
               { val: "", label: "All Publishers" },
               { val: "regulator", label: "Regulators (RBI / SEBI / MeitY)" },
-              { val: "consulting", label: "Consulting (McKinsey / BCG / Capgemini)" },
+              { val: "consulting", label: "Consulting (McKinsey / BCG / Big 4)" },
+              { val: "industry", label: "Tech Giants & Institutions" },
             ].map((opt) => (
               <button
                 key={opt.val}
@@ -101,7 +102,7 @@ export default function ResearchMonitorPage() {
         </aside>
 
         {/* Pane 2: Report List */}
-        <div className="flex flex-col border-b border-border lg:col-span-5 lg:border-b-0 lg:border-r">
+        <div className="flex min-h-0 flex-col border-b border-border lg:col-span-5 lg:border-b-0 lg:border-r">
           <div className="border-b border-border p-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
@@ -142,7 +143,7 @@ export default function ResearchMonitorPage() {
         </div>
 
         {/* Pane 3: Instant Abstract Inspector */}
-        <div className="p-5 lg:col-span-4">
+        <div className="min-h-0 overflow-y-auto p-5 lg:col-span-4">
           {!selected ? (
             <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
               Select a report to inspect its extracted content.
