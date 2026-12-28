@@ -195,6 +195,21 @@ export interface GetCrossSourceGraphResponse {
   links: GraphLink[];
 }
 
+export interface SourceStatusItem {
+  id: number;
+  name: string;
+  source_type: string;
+  fetch_mode: string;
+  domain: string;
+  crawl_interval_hours: number;
+  crawl_delay_seconds: number;
+  last_crawled_at: string;
+  last_status: string;
+  last_http_status: number;
+  last_error: string;
+  blocked_reason: string;
+}
+
 export const rpc = {
   register: (payload: { email: string; name: string; password: string }) =>
     callConnect<typeof payload, { token: string; user: AuthUser }>("Register", payload),
@@ -227,6 +242,9 @@ export const rpc = {
 
   getCrossSourceGraph: () =>
     callConnect<Record<string, never>, GetCrossSourceGraphResponse>("GetCrossSourceGraph", {}),
+
+  listSources: () =>
+    callConnect<Record<string, never>, { sources: SourceStatusItem[] }>("ListSources", {}),
 
   triggerCrawl: (force = false) =>
     callConnect<{ force: boolean }, { status: string; sources_checked: number; new_documents: number; new_pain_points: number; message: string }>(

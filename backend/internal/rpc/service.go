@@ -95,6 +95,7 @@ func (s *Service) Mount(r chi.Router) {
 		pr.Handle(prefix+"/ListOpportunities", connect.NewUnaryHandler(prefix+"/ListOpportunities", s.ListOpportunities, codecOpt))
 		pr.Handle(prefix+"/GetOpportunityDetail", connect.NewUnaryHandler(prefix+"/GetOpportunityDetail", s.GetOpportunityDetail, codecOpt))
 		pr.Handle(prefix+"/GetCrossSourceGraph", connect.NewUnaryHandler(prefix+"/GetCrossSourceGraph", s.GetCrossSourceGraph, codecOpt))
+		pr.Handle(prefix+"/ListSources", connect.NewUnaryHandler(prefix+"/ListSources", s.ListSources, codecOpt))
 		pr.Handle(prefix+"/TriggerCrawl", connect.NewUnaryHandler(prefix+"/TriggerCrawl", s.TriggerCrawl, codecOpt))
 	})
 }
@@ -688,24 +689,88 @@ func (s *Service) Me(ctx context.Context, _ *connect.Request[MeRequest]) (*conne
 	}), nil
 }
 
+type SourceStatusItem struct {
+	ID                 int64  `json:"id"`
+	Name               string `json:"name"`
+	SourceType         string `json:"source_type"`
+	FetchMode          string `json:"fetch_mode"`
+	Domain             string `json:"domain"`
+	CrawlIntervalHours int    `json:"crawl_interval_hours"`
+	CrawlDelaySeconds  int    `json:"crawl_delay_seconds"`
+	LastCrawledAt      string `json:"last_crawled_at"`
+	LastStatus         string `json:"last_status"`
+	LastHTTPStatus     int    `json:"last_http_status"`
+	LastError          string `json:"last_error"`
+	BlockedReason      string `json:"blocked_reason"`
+}
+
+type ListSourcesRequest struct{}
+
+type ListSourcesResponse struct {
+	Sources []SourceStatusItem `json:"sources"`
+}
+
+func (s *Service) ListSources(ctx context.Context, _ *connect.Request[ListSourcesRequest]) (*connect.Response[ListSourcesResponse], error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.id, s.name, s.source_type, s.fetch_mode, s.domain, s.crawl_interval_hours,
+		       COALESCE(p.crawl_delay_seconds, 12),
+		       COALESCE(TO_CHAR(s.last_crawled_at, 'YYYY-MM-DD HH24:MI'), ''),
+		       COALESCE(ch.status, 'pending'),
+		       COALESCE(ch.http_status, 0),
+		       COALESCE(ch.error_message, ''),
+		       COALESCE(p.blocked_reason, '')
+		FROM sources s
+		LEFT JOIN source_policies p ON p.source_id = s.id
+		LEFT JOIN LATERAL (
+			SELECT status, http_status, error_message
+			FROM crawl_history
+			WHERE source_id = s.id
+			ORDER BY started_at DESC
+			LIMIT 1
+		) ch ON TRUE
+		WHERE s.is_active = TRUE
+		ORDER BY s.id ASC`)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer rows.Close()
+
+	out := &ListSourcesResponse{Sources: []SourceStatusItem{}}
+	for rows.Next() {
+		var it SourceStatusItem
+		if err := rows.Scan(
+			&it.ID, &it.Name, &it.SourceType, &it.FetchMode, &it.Domain, &it.CrawlIntervalHours,
+			&it.CrawlDelaySeconds, &it.LastCrawledAt, &it.LastStatus, &it.LastHTTPStatus,
+			&it.LastError, &it.BlockedReason,
+		); err == nil {
+			out.Sources = append(out.Sources, it)
+		}
+	}
+	return connect.NewResponse(out), nil
+}
+
 func (s *Service) TriggerCrawl(ctx context.Context, req *connect.Request[TriggerCrawlRequest]) (*connect.Response[TriggerCrawlResponse], error) {
 	claims, ok := ctx.Value(claimsContextKey).(*auth.Claims)
 	if !ok || claims == nil || claims.Role != "admin" {
 		return nil, connect.NewError(connect.CodePermissionDenied, context.Canceled)
 	}
-	summary, err := s.collector.RunDueSources(ctx, req.Msg.Force)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if !s.collector.TryLockRun() {
+		return connect.NewResponse(&TriggerCrawlResponse{
+			Status:  "already_running",
+			Message: "Crawl already in progress",
+		}), nil
 	}
-	msg := "Crawl completed politely"
-	if summary.SkippedReason != "" {
-		msg = summary.SkippedReason
-	}
+	s.collector.UnlockRun()
+
+	// Run asynchronously so the HTTP client/proxy does not time out during 12-15s/req polite crawls.
+	go func(force bool) {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+		defer cancel()
+		_, _ = s.collector.RunDueSources(bgCtx, force)
+	}(req.Msg.Force)
+
 	return connect.NewResponse(&TriggerCrawlResponse{
-		Status:         "ok",
-		SourcesChecked: int32(summary.SourcesChecked),
-		NewDocuments:   int32(summary.NewDocuments),
-		NewPainPoints:  int32(summary.NewPainPoints),
-		Message:        msg,
+		Status:  "started",
+		Message: "Polite crawl started in background. Refresh Sources in a moment to view progress.",
 	}), nil
 }

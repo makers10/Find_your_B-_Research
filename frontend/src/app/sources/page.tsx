@@ -7,32 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AuthUser, getStoredUser, rpc } from "@/lib/rpc";
-
-const SOURCES = [
-  { name: "RBI Notifications", type: "Regulator", mode: "RSS", domain: "www.rbi.org.in", interval: "7d (168h)" },
-  { name: "SEBI Circulars", type: "Regulator", mode: "RSS", domain: "www.sebi.gov.in", interval: "7d (168h)" },
-  { name: "MeitY / PIB Releases", type: "Regulator", mode: "RSS", domain: "pib.gov.in", interval: "7d (168h)" },
-  { name: "McKinsey Insights", type: "Consulting", mode: "RSS", domain: "www.mckinsey.com", interval: "7d (168h)" },
-  { name: "BCG Insights", type: "Consulting", mode: "HTML", domain: "www.bcg.com", interval: "7d (168h)" },
-  { name: "Capgemini Research", type: "Consulting", mode: "HTML", domain: "www.capgemini.com", interval: "7d (168h)" },
-  { name: "J.P. Morgan Insights", type: "Institution", mode: "HTML", domain: "www.jpmorgan.com", interval: "7d (168h)" },
-  { name: "BlackRock Investment Institute", type: "Institution", mode: "HTML", domain: "www.blackrock.com", interval: "7d (168h)" },
-  { name: "Deloitte Insights", type: "Consulting", mode: "HTML", domain: "www.deloitte.com", interval: "7d (168h)" },
-  { name: "EY Insights", type: "Consulting", mode: "HTML", domain: "www.ey.com", interval: "7d (168h)" },
-  { name: "Bain & Company Insights", type: "Consulting", mode: "HTML", domain: "www.bain.com", interval: "7d (168h)" },
-  { name: "Accenture Research", type: "Consulting", mode: "HTML", domain: "www.accenture.com", interval: "7d (168h)" },
-  { name: "KPMG Insights", type: "Consulting", mode: "HTML", domain: "kpmg.com", interval: "7d (168h)" },
-  { name: "Google Research", type: "Tech Giant", mode: "HTML", domain: "research.google", interval: "7d (168h)" },
-  { name: "Meta Engineering", type: "Tech Giant", mode: "RSS", domain: "engineering.fb.com", interval: "7d (168h)" },
-  { name: "Microsoft Research", type: "Tech Giant", mode: "RSS", domain: "www.microsoft.com", interval: "7d (168h)" },
-  { name: "Netflix TechBlog", type: "Tech Giant", mode: "RSS", domain: "netflixtechblog.com", interval: "7d (168h)" },
-  { name: "Palantir Blog", type: "Tech Giant", mode: "RSS", domain: "blog.palantir.com", interval: "7d (168h)" },
-  { name: "NVIDIA Developer Blog", type: "Tech Giant", mode: "RSS", domain: "developer.nvidia.com", interval: "7d (168h)" },
-  { name: "AWS Machine Learning", type: "Tech Giant", mode: "RSS", domain: "aws.amazon.com", interval: "7d (168h)" },
-  { name: "OpenAI News & Research", type: "Tech Giant", mode: "RSS", domain: "openai.com", interval: "7d (168h)" },
-  { name: "SpaceX Updates", type: "Tech Giant", mode: "HTML", domain: "www.spacex.com", interval: "7d (168h)" },
-];
+import { AuthUser, getStoredUser, rpc, SourceStatusItem } from "@/lib/rpc";
 
 const WEIGHTS = [
   { factor: "Pain Severity (R1)", weight: 25, desc: "Quantified financial loss or operational breakdown" },
@@ -44,12 +19,20 @@ const WEIGHTS = [
 ];
 
 export default function SourcesAndScoringPage() {
+  const [sources, setSources] = useState<SourceStatusItem[]>([]);
   const [crawling, setCrawling] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
 
+  function loadSources() {
+    rpc.listSources()
+      .then((res) => setSources(res.sources))
+      .catch((e) => setStatusMsg(e instanceof Error ? e.message : "Sign in to view live source status."));
+  }
+
   useEffect(() => {
     setUser(getStoredUser());
+    loadSources();
   }, []);
 
   async function handleSync(force = false) {
@@ -57,7 +40,8 @@ export default function SourcesAndScoringPage() {
     setStatusMsg(null);
     try {
       const res = await rpc.triggerCrawl(force);
-      setStatusMsg(`${res.message} — ${res.new_documents} new reports, ${res.new_pain_points} new signals.`);
+      setStatusMsg(res.message);
+      setTimeout(loadSources, 2500);
     } catch (e) {
       setStatusMsg(e instanceof Error ? e.message : "Sync failed — sign in as Admin to run live crawls.");
     } finally {
@@ -73,18 +57,23 @@ export default function SourcesAndScoringPage() {
         <div>
           <h1 className="text-2xl font-bold">Sources, Crawl Policies &amp; Scoring</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Manage monitored publishers, rate-limit safeguards, and the opportunity scoring formula.
+            Live monitored publishers, rate-limit safeguards, crawl history, and opportunity scoring formula.
           </p>
         </div>
 
-        <Button
-          onClick={() => handleSync(false)}
-          disabled={crawling || !isAdmin}
-          title={!isAdmin ? "Admin role required to trigger crawls" : undefined}
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${crawling ? "animate-spin" : ""}`} />
-          {crawling ? "Syncing..." : isAdmin ? "Sync Due Sources" : "Admin Required to Sync"}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={loadSources}>
+            Refresh
+          </Button>
+          <Button
+            onClick={() => handleSync(false)}
+            disabled={crawling || !isAdmin}
+            title={!isAdmin ? "Admin role required to trigger crawls" : undefined}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${crawling ? "animate-spin" : ""}`} />
+            {crawling ? "Starting..." : isAdmin ? "Sync Due Sources" : "Admin Required to Sync"}
+          </Button>
+        </div>
       </div>
 
       {statusMsg && (
@@ -101,7 +90,7 @@ export default function SourcesAndScoringPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Checks robots.txt before every fetch, honors Retry-After on HTTP 429, and stops immediately on HTTP 403.
+            Checks robots.txt before every fetch (cached per domain), honors Retry-After on HTTP 429, and stops immediately on HTTP 403.
           </CardContent>
         </Card>
         <Card>
@@ -128,7 +117,7 @@ export default function SourcesAndScoringPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Monitored Sources</CardTitle>
+          <CardTitle className="text-base">Monitored Sources &amp; Live Crawl Status</CardTitle>
         </CardHeader>
         <CardContent>
           <Table>
@@ -137,20 +126,59 @@ export default function SourcesAndScoringPage() {
                 <TableHead>Publisher</TableHead>
                 <TableHead>Type</TableHead>
                 <TableHead>Mode</TableHead>
-                <TableHead>Domain</TableHead>
                 <TableHead>Interval</TableHead>
+                <TableHead>Last Crawled</TableHead>
+                <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {SOURCES.map((s) => (
-                <TableRow key={s.name}>
-                  <TableCell className="font-medium">{s.name}</TableCell>
-                  <TableCell className="text-muted-foreground">{s.type}</TableCell>
-                  <TableCell><Badge variant="outline">{s.mode}</Badge></TableCell>
-                  <TableCell className="text-muted-foreground">{s.domain}</TableCell>
-                  <TableCell><Badge variant="secondary">{s.interval}</Badge></TableCell>
+              {sources.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-8 text-center text-xs text-muted-foreground">
+                    No live source data loaded yet. Sign in and ensure the Go backend is running.
+                  </TableCell>
                 </TableRow>
-              ))}
+              ) : (
+                sources.map((s) => (
+                  <TableRow key={s.id}>
+                    <TableCell className="font-medium">
+                      <div>{s.name}</div>
+                      <div className="text-[11px] text-muted-foreground">{s.domain}</div>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{s.source_type}</TableCell>
+                    <TableCell>
+                      <Badge variant="outline">{s.fetch_mode.toUpperCase()}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="secondary">{s.crawl_interval_hours}h</Badge>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {s.last_crawled_at || "Never"}
+                    </TableCell>
+                    <TableCell>
+                      <div className="space-y-1">
+                        <Badge
+                          variant={
+                            s.blocked_reason || s.last_status === "failed" || s.last_status === "forbidden"
+                              ? "destructive"
+                              : s.last_status === "success" || s.last_status === "not_modified"
+                              ? "secondary"
+                              : "outline"
+                          }
+                        >
+                          {s.blocked_reason ? "blocked (403)" : s.last_status}
+                          {s.last_http_status > 0 ? ` (${s.last_http_status})` : ""}
+                        </Badge>
+                        {(s.last_error || s.blocked_reason) && (
+                          <div className="max-w-xs truncate text-[10px] text-destructive" title={s.blocked_reason || s.last_error}>
+                            {s.blocked_reason || s.last_error}
+                          </div>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </CardContent>

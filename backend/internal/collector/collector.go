@@ -759,6 +759,9 @@ func parseRetryAfter(val string) time.Duration {
 }
 
 func extractWithPDFToText(ctx context.Context, pdfBytes []byte) (string, error) {
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		return "", fmt.Errorf("pdftotext not installed (falling back to snippet)")
+	}
 	tmpFile, err := os.CreateTemp("", "intel-*.pdf")
 	if err != nil {
 		return "", err
