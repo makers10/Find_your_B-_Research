@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Calendar, ExternalLink, FileWarning, Globe, Scale } from "lucide-react";
 import { EChartBox } from "@/components/EChartBox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PainPointItem, rpc } from "@/lib/rpc";
 import { safeExternalUrl } from "@/lib/utils";
@@ -84,7 +86,14 @@ export default function RegulatoryIntelligencePage() {
 
       {error && (
         <Alert>
-          <AlertDescription className="text-xs">Backend offline ({error}).</AlertDescription>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>{error.includes("401") ? "Sign in to view regulatory alerts." : `Backend offline (${error}).`}</span>
+            {error.includes("401") && (
+              <Link href="/login" className={buttonVariants({ size: "xs" })}>
+                Sign In →
+              </Link>
+            )}
+          </AlertDescription>
         </Alert>
       )}
 

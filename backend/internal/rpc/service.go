@@ -83,6 +83,27 @@ func (s *Service) Mount(r chi.Router) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
 
+	startedAt := time.Now()
+	r.Get("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		var totalDocs, activeSources, activeOpps, crawls24h, failed24h int64
+		if s.pool != nil {
+			_ = s.pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM research_reports`).Scan(&totalDocs)
+			_ = s.pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM sources WHERE is_active = TRUE`).Scan(&activeSources)
+			_ = s.pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM opportunity_scores WHERE status = 'active'`).Scan(&activeOpps)
+			_ = s.pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM crawl_history WHERE started_at >= NOW() - INTERVAL '24 hours'`).Scan(&crawls24h)
+			_ = s.pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM crawl_history WHERE started_at >= NOW() - INTERVAL '24 hours' AND status IN ('failed','rate_limited','forbidden')`).Scan(&failed24h)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"uptime_seconds":        int64(time.Since(startedAt).Seconds()),
+			"total_documents":       totalDocs,
+			"active_sources":        activeSources,
+			"active_opportunities":  activeOpps,
+			"crawls_last_24h":       crawls24h,
+			"failed_crawls_last_24h": failed24h,
+		})
+	})
+
 	r.Handle(prefix+"/Register", connect.NewUnaryHandler(prefix+"/Register", s.Register, codecOpt))
 	r.Handle(prefix+"/Login", connect.NewUnaryHandler(prefix+"/Login", s.Login, codecOpt))
 

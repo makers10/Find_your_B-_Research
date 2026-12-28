@@ -127,8 +127,17 @@ export default function OverviewDashboardPage() {
 
       {error && (
         <Alert>
-          <AlertDescription className="text-xs">
-            Backend offline ({error}). Start the Go server on port 8080 connected to Neon to load live metrics.
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>
+              {error.includes("401")
+                ? "Sign in to load live intelligence metrics from Neon."
+                : `Backend offline (${error}). Start the Go server on port 8080 connected to Neon to load live metrics.`}
+            </span>
+            {error.includes("401") && (
+              <Link href="/login" className={buttonVariants({ size: "xs" })}>
+                Sign In →
+              </Link>
+            )}
           </AlertDescription>
         </Alert>
       )}

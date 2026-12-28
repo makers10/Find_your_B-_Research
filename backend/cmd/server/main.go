@@ -2,8 +2,9 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -23,6 +24,8 @@ import (
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -30,14 +33,16 @@ func main() {
 
 	pool, err := db.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("Neon connection failed: %v", err)
+		slog.Error("Neon connection failed", "err", err)
+		os.Exit(1)
 	}
 	defer pool.Close()
 
 	if err := db.RunMigrations(ctx, pool); err != nil {
-		log.Fatalf("Migrations failed: %v", err)
+		slog.Error("Migrations failed", "err", err)
+		os.Exit(1)
 	}
-	log.Println("[db] Connected to Neon Postgres and verified 6-table schema")
+	slog.Info("Connected to Neon Postgres and verified schema")
 
 	aiClient := ai.NewClient(
 		cfg.OpenRouterAPIKey,
@@ -58,18 +63,18 @@ func main() {
 			case <-ticker.C:
 				summary, err := col.RunDueSources(ctx, false)
 				if err != nil {
-					log.Printf("[scheduler] error: %v", err)
+					slog.Error("scheduler run failed", "err", err)
 					continue
 				}
 				if summary.SourcesChecked > 0 {
-					log.Printf("[scheduler] checked=%d new_reports=%d new_analyses=%d",
-						summary.SourcesChecked, summary.NewDocuments, summary.NewPainPoints)
+					slog.Info("scheduler run complete", "checked", summary.SourcesChecked, "new_reports", summary.NewDocuments, "new_analyses", summary.NewPainPoints)
 				}
 			}
 		}
 	}()
 
 	r := chi.NewRouter()
+	r.Use(middleware.RequestID)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(func(next http.Handler) http.Handler {
@@ -100,10 +105,10 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("[server] Go + chi + ConnectRPC listening on http://localhost:%s (interval=%dh, delay=%dms)",
-			cfg.Port, cfg.CrawlIntervalHours, cfg.RequestDelayMS)
+		slog.Info("server listening", "port", cfg.Port, "crawl_interval_hours", cfg.CrawlIntervalHours, "request_delay_ms", cfg.RequestDelayMS)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("server error: %v", err)
+			slog.Error("server error", "err", err)
+			os.Exit(1)
 		}
 	}()
 

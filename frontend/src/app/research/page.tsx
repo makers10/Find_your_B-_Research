@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ExternalLink, FileText, Search } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -57,7 +58,14 @@ export default function ResearchMonitorPage() {
 
       {error && (
         <Alert>
-          <AlertDescription className="text-xs">Backend offline ({error}).</AlertDescription>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>{error.includes("401") ? "Sign in to browse collected reports." : `Backend offline (${error}).`}</span>
+            {error.includes("401") && (
+              <Link href="/login" className={buttonVariants({ size: "xs" })}>
+                Sign In →
+              </Link>
+            )}
+          </AlertDescription>
         </Alert>
       )}
 

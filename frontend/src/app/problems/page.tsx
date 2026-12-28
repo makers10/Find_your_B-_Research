@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, Quote, Search } from "lucide-react";
 import { EChartBox } from "@/components/EChartBox";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -87,7 +89,14 @@ export default function PainPointExplorerPage() {
 
       {error && (
         <Alert>
-          <AlertDescription className="text-xs">Backend offline ({error}).</AlertDescription>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>{error.includes("401") ? "Sign in to view extracted pain points." : `Backend offline (${error}).`}</span>
+            {error.includes("401") && (
+              <Link href="/login" className={buttonVariants({ size: "xs" })}>
+                Sign In →
+              </Link>
+            )}
+          </AlertDescription>
         </Alert>
       )}
 

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mmcdole/gofeed"
 
@@ -364,7 +365,12 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 			continue
 		}
 
-		var insertedIDs []int64
+		// Pre-compute embeddings outside DB transaction to avoid holding locks during HTTP calls.
+		type preparedPP struct {
+			pp  ai.ExtractedPainPoint
+			emb []float32
+		}
+		var prepared []preparedPP
 		for _, pp := range analysis.PainPoints {
 			if strings.TrimSpace(pp.PainPoint) == "" {
 				continue
@@ -372,15 +378,27 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 			if strings.TrimSpace(pp.EvidenceQuote) == "" {
 				pp.EvidenceQuote = truncate(strings.TrimSpace(text), 240)
 			}
+			emb, _ := c.aiClient.CreateEmbedding(ctx, pp.PainPoint+" "+pp.CostCenter)
+			prepared = append(prepared, preparedPP{pp: pp, emb: emb})
+		}
+
+		tx, txErr := c.pool.Begin(ctx)
+		if txErr != nil {
+			_, _ = c.pool.Exec(ctx, `UPDATE research_reports SET status = 'failed' WHERE id = $1`, reportID)
+			continue
+		}
+
+		var insertedIDs []int64
+		for _, itemPP := range prepared {
+			pp := itemPP.pp
 			var deadline *string
 			if len(pp.RegulatoryDeadline) == 10 {
 				deadline = &pp.RegulatoryDeadline
 			}
-			emb, _ := c.aiClient.CreateEmbedding(ctx, pp.PainPoint+" "+pp.CostCenter)
 
 			var analysisID int64
-			if len(emb) == 1536 {
-				err = c.pool.QueryRow(ctx, `
+			if len(itemPP.emb) == 1536 {
+				err = tx.QueryRow(ctx, `
 					INSERT INTO research_analysis (
 						report_id, industry, buyer_persona, pain_point, cost_center, hard_stat,
 						regulatory_trigger, regulatory_jurisdiction, regulatory_deadline, urgency_level,
@@ -389,9 +407,9 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 					RETURNING id`,
 					reportID, pp.Industry, pp.BuyerPersona, pp.PainPoint, pp.CostCenter, pp.HardStat,
 					pp.RegulatoryTrigger, pp.RegulatoryJurisdiction, deadline, normalizeUrgency(pp.UrgencyLevel),
-					pp.EvidenceQuote, pp.PageSection, normalizeClaimType(pp.ClaimType), pp.ActiveOrganizations, formatVector(emb)).Scan(&analysisID)
+					pp.EvidenceQuote, pp.PageSection, normalizeClaimType(pp.ClaimType), pp.ActiveOrganizations, formatVector(itemPP.emb)).Scan(&analysisID)
 			} else {
-				err = c.pool.QueryRow(ctx, `
+				err = tx.QueryRow(ctx, `
 					INSERT INTO research_analysis (
 						report_id, industry, buyer_persona, pain_point, cost_center, hard_stat,
 						regulatory_trigger, regulatory_jurisdiction, regulatory_deadline, urgency_level,
@@ -404,7 +422,6 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 			}
 			if err == nil && analysisID > 0 {
 				insertedIDs = append(insertedIDs, analysisID)
-				newAnalyses++
 			}
 		}
 
@@ -419,10 +436,22 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 				}
 			}
 			analysis.Opportunity.Factors = analysis.Opportunity.Factors.ApplyEvidenceCaps(1, hasStat, hasReg)
-			c.upsertOpportunity(ctx, analysis.Opportunity, insertedIDs)
+			if err := c.upsertOpportunityTx(ctx, tx, analysis.Opportunity, insertedIDs); err != nil {
+				_ = tx.Rollback(ctx)
+				_, _ = c.pool.Exec(ctx, `UPDATE research_reports SET status = 'failed' WHERE id = $1`, reportID)
+				continue
+			}
 		}
 
-		_, _ = c.pool.Exec(ctx, `UPDATE research_reports SET status = 'analyzed' WHERE id = $1`, reportID)
+		if _, err := tx.Exec(ctx, `UPDATE research_reports SET status = 'analyzed' WHERE id = $1`, reportID); err != nil {
+			_ = tx.Rollback(ctx)
+			continue
+		}
+		if err := tx.Commit(ctx); err != nil {
+			_ = tx.Rollback(ctx)
+			continue
+		}
+		newAnalyses += len(insertedIDs)
 	}
 
 	finishHistory("success", httpStatus, newReports, newAnalyses, "")
@@ -607,12 +636,12 @@ func (c *Collector) fetchAndExtractText(ctx context.Context, sourceID int64, tar
 	return strings.Join(parts, "\n\n"), etag, lastMod, resp.StatusCode, nil
 }
 
-func (c *Collector) upsertOpportunity(ctx context.Context, opp *ai.OpportunityCandidate, analysisIDs []int64) {
+func (c *Collector) upsertOpportunityTx(ctx context.Context, tx pgx.Tx, opp *ai.OpportunityCandidate, analysisIDs []int64) error {
 	var existingID int64
 
 	// 1. Try semantic pgvector similarity against linked research_analysis embeddings.
 	if len(analysisIDs) > 0 {
-		_ = c.pool.QueryRow(ctx, `
+		_ = tx.QueryRow(ctx, `
 			SELECT os.opportunity_id
 			FROM opportunity_signals os
 			JOIN research_analysis a ON a.id = os.analysis_id
@@ -625,14 +654,13 @@ func (c *Collector) upsertOpportunity(ctx context.Context, opp *ai.OpportunityCa
 
 	// 2. Fallback: token Jaccard similarity within the same industry (works even without embeddings).
 	if existingID == 0 {
-		rows, err := c.pool.Query(ctx, `
+		rows, err := tx.Query(ctx, `
 			SELECT id, title, target_customer
 			FROM opportunity_scores
 			WHERE LOWER(industry) = LOWER($1)
 			ORDER BY updated_at DESC
 			LIMIT 50`, opp.Industry)
 		if err == nil {
-			defer rows.Close()
 			bestScore := 0.0
 			candidateText := opp.Title + " " + opp.TargetCustomer
 			for rows.Next() {
@@ -646,24 +674,29 @@ func (c *Collector) upsertOpportunity(ctx context.Context, opp *ai.OpportunityCa
 					}
 				}
 			}
+			rows.Close()
 		}
 	}
 
 	if existingID > 0 {
-		_, _ = c.pool.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			UPDATE opportunity_scores
 			SET source_count = source_count + 1,
 			    r2_market_demand = LEAST(5.0, GREATEST(r2_market_demand, 3.5)),
 			    updated_at = NOW()
-			WHERE id = $1`, existingID)
-		for _, aID := range analysisIDs {
-			_, _ = c.pool.Exec(ctx, `INSERT INTO opportunity_signals (opportunity_id, analysis_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, existingID, aID)
+			WHERE id = $1`, existingID); err != nil {
+			return err
 		}
-		return
+		for _, aID := range analysisIDs {
+			if _, err := tx.Exec(ctx, `INSERT INTO opportunity_signals (opportunity_id, analysis_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, existingID, aID); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	var oppID int64
-	err := c.pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO opportunity_scores (
 			title, summary, bottom_line, industry, target_customer, potential_solution, business_model,
 			market_size_note, competition_gap_note, blind_spots,
@@ -676,12 +709,15 @@ func (c *Collector) upsertOpportunity(ctx context.Context, opp *ai.OpportunityCa
 		opp.Factors.R1PainSeverity, opp.Factors.R2MarketDemand, opp.Factors.R3WillingnessToPay,
 		opp.Factors.R4RegulatoryUrgency, opp.Factors.R5CompetitionGap, opp.Factors.R6Feasibility,
 		normalizeConfidence(opp.EvidenceConfidence),
-	).Scan(&oppID)
-	if err == nil && oppID > 0 {
-		for _, aID := range analysisIDs {
-			_, _ = c.pool.Exec(ctx, `INSERT INTO opportunity_signals (opportunity_id, analysis_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, oppID, aID)
+	).Scan(&oppID); err != nil {
+		return err
+	}
+	for _, aID := range analysisIDs {
+		if _, err := tx.Exec(ctx, `INSERT INTO opportunity_signals (opportunity_id, analysis_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, oppID, aID); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 func (c *Collector) checkRobots(ctx context.Context, baseURL, targetURL string) (bool, int) {
