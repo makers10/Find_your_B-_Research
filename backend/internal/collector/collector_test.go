@@ -47,3 +47,16 @@ func TestNormalizeURLAndRunLock(t *testing.T) {
 	}
 	c.UnlockRun()
 }
+
+func TestJaccardSimilarityForCrossSourceClustering(t *testing.T) {
+	a := "Automated Nostro Reconciliation Engine Mid-Market CFOs"
+	b := "Nostro Reconciliation Automation for Mid-Market CFOs"
+	if sim := jaccardSimilarity(a, b); sim < 0.40 {
+		t.Fatalf("expected >= 0.40 similarity for related opportunities, got %.2f", sim)
+	}
+
+	c := "Pre-Port Customs Bill-of-Lading Mismatch Detector"
+	if sim := jaccardSimilarity(a, c); sim >= 0.40 {
+		t.Fatalf("expected < 0.40 similarity for unrelated opportunities, got %.2f", sim)
+	}
+}

@@ -39,8 +39,6 @@ func main() {
 	}
 	log.Println("[db] Connected to Neon Postgres and verified 6-table schema")
 
-	_, _ = pool.Exec(ctx, `UPDATE sources SET crawl_interval_hours = $1`, cfg.CrawlIntervalHours)
-
 	aiClient := ai.NewClient(
 		cfg.OpenRouterAPIKey,
 		cfg.OpenRouterModelTriage,

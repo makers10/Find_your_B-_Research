@@ -120,6 +120,18 @@ func (c *Collector) RunDueSources(ctx context.Context, force bool) (*CrawlSummar
 	}
 	defer c.runMu.Unlock()
 
+	// Distributed PostgreSQL advisory lock so multiple backend instances never crawl concurrently.
+	const crawlLockKey int64 = 987654321
+	var gotLock bool
+	if err := c.pool.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, crawlLockKey).Scan(&gotLock); err == nil {
+		if !gotLock {
+			return &CrawlSummary{SkippedReason: "Crawl already in progress on another instance"}, nil
+		}
+		defer func() {
+			_, _ = c.pool.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, crawlLockKey)
+		}()
+	}
+
 	c.robotsMu.Lock()
 	c.robotsCache = make(map[string]robotsPolicy)
 	c.robotsMu.Unlock()
@@ -597,13 +609,53 @@ func (c *Collector) fetchAndExtractText(ctx context.Context, sourceID int64, tar
 
 func (c *Collector) upsertOpportunity(ctx context.Context, opp *ai.OpportunityCandidate, analysisIDs []int64) {
 	var existingID int64
-	_ = c.pool.QueryRow(ctx, `
-		SELECT id FROM opportunity_scores
-		WHERE LOWER(industry) = LOWER($1) AND LOWER(title) = LOWER($2)
-		LIMIT 1`, opp.Industry, opp.Title).Scan(&existingID)
+
+	// 1. Try semantic pgvector similarity against linked research_analysis embeddings.
+	if len(analysisIDs) > 0 {
+		_ = c.pool.QueryRow(ctx, `
+			SELECT os.opportunity_id
+			FROM opportunity_signals os
+			JOIN research_analysis a ON a.id = os.analysis_id
+			JOIN research_analysis cur ON cur.id = $1
+			WHERE a.embedding IS NOT NULL AND cur.embedding IS NOT NULL
+			  AND (a.embedding <=> cur.embedding) < 0.25
+			ORDER BY (a.embedding <=> cur.embedding) ASC
+			LIMIT 1`, analysisIDs[0]).Scan(&existingID)
+	}
+
+	// 2. Fallback: token Jaccard similarity within the same industry (works even without embeddings).
+	if existingID == 0 {
+		rows, err := c.pool.Query(ctx, `
+			SELECT id, title, target_customer
+			FROM opportunity_scores
+			WHERE LOWER(industry) = LOWER($1)
+			ORDER BY updated_at DESC
+			LIMIT 50`, opp.Industry)
+		if err == nil {
+			defer rows.Close()
+			bestScore := 0.0
+			candidateText := opp.Title + " " + opp.TargetCustomer
+			for rows.Next() {
+				var id int64
+				var t, tc string
+				if err := rows.Scan(&id, &t, &tc); err == nil {
+					sim := jaccardSimilarity(candidateText, t+" "+tc)
+					if sim >= 0.40 && sim > bestScore {
+						bestScore = sim
+						existingID = id
+					}
+				}
+			}
+		}
+	}
 
 	if existingID > 0 {
-		_, _ = c.pool.Exec(ctx, `UPDATE opportunity_scores SET source_count = source_count + 1, updated_at = NOW() WHERE id = $1`, existingID)
+		_, _ = c.pool.Exec(ctx, `
+			UPDATE opportunity_scores
+			SET source_count = source_count + 1,
+			    r2_market_demand = LEAST(5.0, GREATEST(r2_market_demand, 3.5)),
+			    updated_at = NOW()
+			WHERE id = $1`, existingID)
 		for _, aID := range analysisIDs {
 			_, _ = c.pool.Exec(ctx, `INSERT INTO opportunity_signals (opportunity_id, analysis_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, existingID, aID)
 		}
@@ -754,6 +806,38 @@ func isPaywalled(text string) bool {
 		}
 	}
 	return false
+}
+
+func jaccardSimilarity(a, b string) float64 {
+	tokA := tokenize(a)
+	tokB := tokenize(b)
+	if len(tokA) == 0 || len(tokB) == 0 {
+		return 0
+	}
+	inter := 0
+	union := make(map[string]bool, len(tokA)+len(tokB))
+	for k := range tokA {
+		union[k] = true
+		if tokB[k] {
+			inter++
+		}
+	}
+	for k := range tokB {
+		union[k] = true
+	}
+	return float64(inter) / float64(len(union))
+}
+
+func tokenize(s string) map[string]bool {
+	stop := map[string]bool{"and": true, "for": true, "the": true, "with": true, "in": true, "of": true, "to": true, "a": true}
+	out := make(map[string]bool)
+	for _, w := range strings.Fields(strings.ToLower(s)) {
+		w = strings.Trim(w, ".,:;!?\"'()-/")
+		if len(w) >= 3 && !stop[w] {
+			out[w] = true
+		}
+	}
+	return out
 }
 
 func normalizeURL(raw string) string {
