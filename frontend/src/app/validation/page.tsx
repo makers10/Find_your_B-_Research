@@ -69,6 +69,7 @@ export default function OpportunityValidationBuilderPage() {
         {opps.length > 0 && (
           <select
             onChange={(e) => loadOpportunity(Number(e.target.value))}
+            aria-label="Load opportunity into simulator"
             className="h-9 rounded-md border border-input bg-card px-3 text-xs focus:border-primary focus:outline-none"
           >
             {opps.map((o) => (

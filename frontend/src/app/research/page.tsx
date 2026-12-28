@@ -16,7 +16,9 @@ export default function ResearchMonitorPage() {
   const [search, setSearch] = useState("");
   const [sourceType, setSourceType] = useState("");
   const [industryFilter, setIndustryFilter] = useState("");
+  const [page, setPage] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const pageSize = 25;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -25,7 +27,11 @@ export default function ResearchMonitorPage() {
   }, []);
 
   useEffect(() => {
-    rpc.listDocuments({ search, source_type: sourceType, industry: industryFilter, limit: 80 })
+    setPage(0);
+  }, [search, sourceType, industryFilter]);
+
+  useEffect(() => {
+    rpc.listDocuments({ search, source_type: sourceType, industry: industryFilter, limit: pageSize, offset: page * pageSize })
       .then((res) => {
         setDocs(res.documents);
         setError(null);
@@ -36,7 +42,7 @@ export default function ResearchMonitorPage() {
         }
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Backend offline"));
-  }, [search, sourceType, industryFilter]);
+  }, [search, sourceType, industryFilter, page]);
 
   const industries = Array.from(new Set(docs.map((d) => d.industry))).filter(Boolean);
 
@@ -140,6 +146,26 @@ export default function ResearchMonitorPage() {
                 </button>
               ))
             )}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-border px-3 py-2 text-xs">
+            <button
+              type="button"
+              disabled={page === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              className="rounded-md border border-border px-2.5 py-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <span className="text-[11px] text-muted-foreground">Page {page + 1}</span>
+            <button
+              type="button"
+              disabled={docs.length < pageSize}
+              onClick={() => setPage((p) => p + 1)}
+              className="rounded-md border border-border px-2.5 py-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
+            >
+              Next
+            </button>
           </div>
         </div>
 

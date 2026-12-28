@@ -247,6 +247,7 @@ type ListDocumentsRequest struct {
 	SourceType string `json:"source_type"`
 	Industry   string `json:"industry"`
 	Limit      int32  `json:"limit"`
+	Offset     int32  `json:"offset"`
 }
 
 type ListDocumentsResponse struct {
@@ -257,6 +258,10 @@ func (s *Service) ListDocuments(ctx context.Context, req *connect.Request[ListDo
 	limit := req.Msg.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 50
+	}
+	offset := req.Msg.Offset
+	if offset < 0 {
+		offset = 0
 	}
 	search := "%" + strings.TrimSpace(req.Msg.Search) + "%"
 
@@ -269,7 +274,7 @@ func (s *Service) ListDocuments(ctx context.Context, req *connect.Request[ListDo
 		  AND ($2 = '' OR s.source_type = $2)
 		  AND ($3 = '' OR LOWER(r.industry) = LOWER($3))
 		ORDER BY r.published_at DESC
-		LIMIT $4`, search, req.Msg.SourceType, req.Msg.Industry, limit)
+		LIMIT $4 OFFSET $5`, search, req.Msg.SourceType, req.Msg.Industry, limit, offset)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}

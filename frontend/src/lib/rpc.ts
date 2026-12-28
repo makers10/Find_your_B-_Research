@@ -222,7 +222,7 @@ export const rpc = {
   getOverview: (industry = "") =>
     callConnect<{ industry: string }, GetOverviewResponse>("GetOverview", { industry }),
 
-  listDocuments: (params: { search?: string; source_type?: string; industry?: string; limit?: number } = {}) =>
+  listDocuments: (params: { search?: string; source_type?: string; industry?: string; limit?: number; offset?: number } = {}) =>
     callConnect<typeof params, { documents: DocumentItem[] }>("ListDocuments", params),
 
   listPainPoints: (params: { industry?: string; urgency_level?: string; search?: string } = {}) =>

@@ -69,6 +69,7 @@ export default function CompetitorMarketPage() {
           <select
             value={selectedId}
             onChange={(e) => setSelectedId(Number(e.target.value))}
+            aria-label="Select opportunity to inspect"
             className="h-9 rounded-md border border-input bg-card px-3 text-xs focus:border-primary focus:outline-none"
           >
             {opps.map((o) => (

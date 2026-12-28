@@ -30,6 +30,7 @@ export default function OpportunityDiscoveryPage() {
         <select
           value={minScore}
           onChange={(e) => setMinScore(Number(e.target.value))}
+          aria-label="Filter opportunities by minimum score"
           className="h-9 rounded-md border border-input bg-card px-3 text-xs focus:border-primary focus:outline-none"
         >
           <option value={0}>All Scores (0+)</option>
