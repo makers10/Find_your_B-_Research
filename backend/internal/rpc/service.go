@@ -12,32 +12,54 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"research-intel/backend/internal/auth"
 	"research-intel/backend/internal/collector"
 	"research-intel/backend/internal/scoring"
 )
+
+type ctxKey string
+
+const claimsContextKey ctxKey = "auth_claims"
 
 type Service struct {
 	pool      *pgxpool.Pool
 	collector *collector.Collector
 	authToken string
+	jwtSecret []byte
 }
 
-func NewService(pool *pgxpool.Pool, col *collector.Collector, authToken string) *Service {
-	return &Service{pool: pool, collector: col, authToken: strings.TrimSpace(authToken)}
+func NewService(pool *pgxpool.Pool, col *collector.Collector, authToken string, jwtSecret []byte) *Service {
+	return &Service{
+		pool:      pool,
+		collector: col,
+		authToken: strings.TrimSpace(authToken),
+		jwtSecret: jwtSecret,
+	}
 }
 
 func (s *Service) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.authToken == "" {
-			next.ServeHTTP(w, r)
+		rawAuth := r.Header.Get("Authorization")
+		token := strings.TrimSpace(strings.TrimPrefix(rawAuth, "Bearer "))
+
+		// Machine-to-machine static token fallback if configured
+		if s.authToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.authToken)) == 1 {
+			claims := &auth.Claims{UserID: 0, Email: "system@local", Name: "System", Role: "admin"}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), claimsContextKey, claims)))
 			return
 		}
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.authToken)) != 1 {
-			http.Error(w, `{"code":"unauthenticated","message":"missing or invalid bearer token"}`, http.StatusUnauthorized)
+
+		if token == "" {
+			http.Error(w, `{"code":"unauthenticated","message":"sign in required"}`, http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r)
+
+		claims, err := auth.VerifyToken(s.jwtSecret, token)
+		if err != nil {
+			http.Error(w, `{"code":"unauthenticated","message":"invalid or expired session token"}`, http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), claimsContextKey, claims)))
 	})
 }
 
@@ -61,8 +83,12 @@ func (s *Service) Mount(r chi.Router) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
 
+	r.Handle(prefix+"/Register", connect.NewUnaryHandler(prefix+"/Register", s.Register, codecOpt))
+	r.Handle(prefix+"/Login", connect.NewUnaryHandler(prefix+"/Login", s.Login, codecOpt))
+
 	r.Group(func(pr chi.Router) {
 		pr.Use(s.authMiddleware)
+		pr.Handle(prefix+"/Me", connect.NewUnaryHandler(prefix+"/Me", s.Me, codecOpt))
 		pr.Handle(prefix+"/GetOverview", connect.NewUnaryHandler(prefix+"/GetOverview", s.GetOverview, codecOpt))
 		pr.Handle(prefix+"/ListDocuments", connect.NewUnaryHandler(prefix+"/ListDocuments", s.ListDocuments, codecOpt))
 		pr.Handle(prefix+"/ListPainPoints", connect.NewUnaryHandler(prefix+"/ListPainPoints", s.ListPainPoints, codecOpt))
@@ -566,7 +592,107 @@ type TriggerCrawlResponse struct {
 	Message        string `json:"message"`
 }
 
+type UserDTO struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
+	Name  string `json:"name"`
+	Role  string `json:"role"`
+}
+
+type RegisterRequest struct {
+	Email    string `json:"email"`
+	Name     string `json:"name"`
+	Password string `json:"password"`
+}
+
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type AuthResponse struct {
+	Token string  `json:"token"`
+	User  UserDTO `json:"user"`
+}
+
+type MeRequest struct{}
+
+type MeResponse struct {
+	User UserDTO `json:"user"`
+}
+
+func (s *Service) Register(ctx context.Context, req *connect.Request[RegisterRequest]) (*connect.Response[AuthResponse], error) {
+	email := strings.ToLower(strings.TrimSpace(req.Msg.Email))
+	name := strings.TrimSpace(req.Msg.Name)
+	password := req.Msg.Password
+	if !strings.Contains(email, "@") || len(name) < 2 || len(password) < 8 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, context.Canceled)
+	}
+
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	var userCount int64
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&userCount)
+	role := "member"
+	if userCount == 0 {
+		role = "admin"
+	}
+
+	var id int64
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO users (email, name, password_hash, role)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id`, email, name, hash, role).Scan(&id)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeAlreadyExists, err)
+	}
+
+	tok, err := auth.SignToken(s.jwtSecret, auth.Claims{UserID: id, Email: email, Name: name, Role: role}, 7*24*time.Hour)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&AuthResponse{
+		Token: tok,
+		User:  UserDTO{ID: id, Email: email, Name: name, Role: role},
+	}), nil
+}
+
+func (s *Service) Login(ctx context.Context, req *connect.Request[LoginRequest]) (*connect.Response[AuthResponse], error) {
+	email := strings.ToLower(strings.TrimSpace(req.Msg.Email))
+	var u UserDTO
+	var hash string
+	err := s.pool.QueryRow(ctx, `SELECT id, email, name, role, password_hash FROM users WHERE email = $1`, email).Scan(
+		&u.ID, &u.Email, &u.Name, &u.Role, &hash,
+	)
+	if err != nil || !auth.CheckPassword(hash, req.Msg.Password) {
+		return nil, connect.NewError(connect.CodeUnauthenticated, context.Canceled)
+	}
+
+	tok, err := auth.SignToken(s.jwtSecret, auth.Claims{UserID: u.ID, Email: u.Email, Name: u.Name, Role: u.Role}, 7*24*time.Hour)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&AuthResponse{Token: tok, User: u}), nil
+}
+
+func (s *Service) Me(ctx context.Context, _ *connect.Request[MeRequest]) (*connect.Response[MeResponse], error) {
+	claims, ok := ctx.Value(claimsContextKey).(*auth.Claims)
+	if !ok || claims == nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, context.Canceled)
+	}
+	return connect.NewResponse(&MeResponse{
+		User: UserDTO{ID: claims.UserID, Email: claims.Email, Name: claims.Name, Role: claims.Role},
+	}), nil
+}
+
 func (s *Service) TriggerCrawl(ctx context.Context, req *connect.Request[TriggerCrawlRequest]) (*connect.Response[TriggerCrawlResponse], error) {
+	claims, ok := ctx.Value(claimsContextKey).(*auth.Claims)
+	if !ok || claims == nil || claims.Role != "admin" {
+		return nil, connect.NewError(connect.CodePermissionDenied, context.Canceled)
+	}
 	summary, err := s.collector.RunDueSources(ctx, req.Msg.Force)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)

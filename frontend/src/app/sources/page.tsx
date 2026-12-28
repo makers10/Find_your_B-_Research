@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, Clock, RefreshCw, ShieldCheck } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { rpc } from "@/lib/rpc";
+import { AuthUser, getStoredUser, rpc } from "@/lib/rpc";
 
 const SOURCES = [
   { name: "RBI Notifications", type: "Regulator", mode: "RSS", domain: "www.rbi.org.in", interval: "7d (168h)" },
@@ -46,6 +46,11 @@ const WEIGHTS = [
 export default function SourcesAndScoringPage() {
   const [crawling, setCrawling] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+
+  useEffect(() => {
+    setUser(getStoredUser());
+  }, []);
 
   async function handleSync(force = false) {
     setCrawling(true);
@@ -53,12 +58,14 @@ export default function SourcesAndScoringPage() {
     try {
       const res = await rpc.triggerCrawl(force);
       setStatusMsg(`${res.message} — ${res.new_documents} new reports, ${res.new_pain_points} new signals.`);
-    } catch {
-      setStatusMsg("Go backend is not reachable on port 8080. Start it with Neon DATABASE_URL to run live crawls.");
+    } catch (e) {
+      setStatusMsg(e instanceof Error ? e.message : "Sync failed — sign in as Admin to run live crawls.");
     } finally {
       setCrawling(false);
     }
   }
+
+  const isAdmin = user?.role === "admin";
 
   return (
     <div className="space-y-6">
@@ -70,9 +77,13 @@ export default function SourcesAndScoringPage() {
           </p>
         </div>
 
-        <Button onClick={() => handleSync(false)} disabled={crawling}>
+        <Button
+          onClick={() => handleSync(false)}
+          disabled={crawling || !isAdmin}
+          title={!isAdmin ? "Admin role required to trigger crawls" : undefined}
+        >
           <RefreshCw className={`h-3.5 w-3.5 ${crawling ? "animate-spin" : ""}`} />
-          {crawling ? "Syncing..." : "Sync Due Sources"}
+          {crawling ? "Syncing..." : isAdmin ? "Sync Due Sources" : "Admin Required to Sync"}
         </Button>
       </div>
 

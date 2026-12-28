@@ -15,6 +15,7 @@ import (
 	"golang.org/x/net/http2/h2c"
 
 	"research-intel/backend/internal/ai"
+	"research-intel/backend/internal/auth"
 	"research-intel/backend/internal/collector"
 	"research-intel/backend/internal/config"
 	"research-intel/backend/internal/db"
@@ -81,7 +82,8 @@ func main() {
 		MaxAge:           300,
 	}))
 
-	svc := rpc.NewService(pool, col, cfg.APIAuthToken)
+	jwtSecret := auth.ResolveSecret(cfg.JWTSecret)
+	svc := rpc.NewService(pool, col, cfg.APIAuthToken, jwtSecret)
 	svc.Mount(r)
 
 	srv := &http.Server{

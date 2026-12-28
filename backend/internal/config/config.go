@@ -17,6 +17,7 @@ type Config struct {
 	RequestDelayMS           int
 	CrawlerContactEmail      string
 	APIAuthToken             string
+	JWTSecret                string
 	Port                     string
 }
 
@@ -39,6 +40,7 @@ func Load() *Config {
 		RequestDelayMS:           delay,
 		CrawlerContactEmail:      getEnv("CRAWLER_CONTACT_EMAIL", "research-bot@example.com"),
 		APIAuthToken:             getEnv("API_AUTH_TOKEN", ""),
+		JWTSecret:                getEnv("JWT_SECRET", ""),
 		Port:                     getEnv("PORT", "8080"),
 	}
 }

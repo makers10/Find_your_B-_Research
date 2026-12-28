@@ -132,6 +132,16 @@ CREATE TABLE IF NOT EXISTS opportunity_signals (
     PRIMARY KEY (opportunity_id, analysis_id)
 );
 
+-- 7. users: Multi-user accounts & role-based access control
+CREATE TABLE IF NOT EXISTS users (
+    id BIGSERIAL PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Seed initial sources and per-domain crawl policies (12s default delay, robots.txt enforced)
 INSERT INTO sources (name, slug, domain, source_type, fetch_mode, feed_url, base_url, crawl_interval_hours)
 VALUES

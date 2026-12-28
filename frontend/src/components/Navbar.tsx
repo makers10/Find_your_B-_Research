@@ -11,6 +11,8 @@ import {
   Database,
   Flame,
   GitFork,
+  LogIn,
+  LogOut,
   Menu,
   Moon,
   Scale,
@@ -19,9 +21,11 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { AuthUser, clearAuthSession, getStoredUser } from "@/lib/rpc";
 
 const NAV_GROUPS = [
   {
@@ -59,10 +63,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [quickQuery, setQuickQuery] = useState("");
   const [isDark, setIsDark] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setIsDark(document.documentElement.classList.contains("dark"));
+    const syncUser = () => setUser(getStoredUser());
+    syncUser();
+    window.addEventListener("auth-changed", syncUser);
+    return () => window.removeEventListener("auth-changed", syncUser);
   }, []);
 
   useEffect(() => {
@@ -230,6 +239,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link href="/sources" className={buttonVariants({ variant: "outline", size: "sm" })}>
                 Sources &amp; Sync
               </Link>
+
+              {user ? (
+                <div className="flex items-center gap-1.5">
+                  <Badge variant="secondary" className="hidden sm:inline-flex">
+                    {user.name} ({user.role})
+                  </Badge>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      clearAuthSession();
+                      router.push("/login");
+                    }}
+                    aria-label="Sign out"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              ) : (
+                <Link href="/login" className={buttonVariants({ size: "sm" })}>
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Sign In</span>
+                </Link>
+              )}
             </div>
           </div>
         </header>

@@ -1,13 +1,51 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 const API_TOKEN = process.env.NEXT_PUBLIC_API_TOKEN || "";
 
+export interface AuthUser {
+  id: number;
+  email: string;
+  name: string;
+  role: "admin" | "member";
+}
+
+export function getStoredToken(): string {
+  if (typeof window === "undefined") return API_TOKEN;
+  return localStorage.getItem("auth_token") || API_TOKEN;
+}
+
+export function getStoredUser(): AuthUser | null {
+  if (typeof window === "undefined") return null;
+  const raw = localStorage.getItem("auth_user");
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as AuthUser;
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthSession(token: string, user: AuthUser) {
+  if (typeof window === "undefined") return;
+  localStorage.setItem("auth_token", token);
+  localStorage.setItem("auth_user", JSON.stringify(user));
+  window.dispatchEvent(new Event("auth-changed"));
+}
+
+export function clearAuthSession() {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem("auth_token");
+  localStorage.removeItem("auth_user");
+  window.dispatchEvent(new Event("auth-changed"));
+}
+
 async function callConnect<TReq, TRes>(method: string, body: TReq): Promise<TRes> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "Connect-Protocol-Version": "1",
   };
-  if (API_TOKEN) {
-    headers.Authorization = `Bearer ${API_TOKEN}`;
+  const token = getStoredToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
 
   const res = await fetch(`${API_BASE}/intelligence.v1.IntelligenceService/${method}`, {
@@ -16,6 +54,10 @@ async function callConnect<TReq, TRes>(method: string, body: TReq): Promise<TRes
     body: JSON.stringify(body),
     cache: "no-store",
   });
+
+  if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+    clearAuthSession();
+  }
 
   if (!res.ok) {
     const errText = await res.text();
@@ -154,6 +196,14 @@ export interface GetCrossSourceGraphResponse {
 }
 
 export const rpc = {
+  register: (payload: { email: string; name: string; password: string }) =>
+    callConnect<typeof payload, { token: string; user: AuthUser }>("Register", payload),
+
+  login: (payload: { email: string; password: string }) =>
+    callConnect<typeof payload, { token: string; user: AuthUser }>("Login", payload),
+
+  me: () => callConnect<Record<string, never>, { user: AuthUser }>("Me", {}),
+
   getOverview: (industry = "") =>
     callConnect<{ industry: string }, GetOverviewResponse>("GetOverview", { industry }),
 
