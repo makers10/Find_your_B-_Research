@@ -117,6 +117,7 @@ func (s *Service) Mount(r chi.Router) {
 		pr.Handle(prefix+"/GetOpportunityDetail", connect.NewUnaryHandler(prefix+"/GetOpportunityDetail", s.GetOpportunityDetail, codecOpt))
 		pr.Handle(prefix+"/GetCrossSourceGraph", connect.NewUnaryHandler(prefix+"/GetCrossSourceGraph", s.GetCrossSourceGraph, codecOpt))
 		pr.Handle(prefix+"/ListSources", connect.NewUnaryHandler(prefix+"/ListSources", s.ListSources, codecOpt))
+		pr.Handle(prefix+"/GetWeeklyDigest", connect.NewUnaryHandler(prefix+"/GetWeeklyDigest", s.GetWeeklyDigest, codecOpt))
 		pr.Handle(prefix+"/TriggerCrawl", connect.NewUnaryHandler(prefix+"/TriggerCrawl", s.TriggerCrawl, codecOpt))
 	})
 }
@@ -734,6 +735,78 @@ type ListSourcesRequest struct{}
 
 type ListSourcesResponse struct {
 	Sources []SourceStatusItem `json:"sources"`
+}
+
+type GetWeeklyDigestRequest struct{}
+
+type GetWeeklyDigestResponse struct {
+	GeneratedAt       string            `json:"generated_at"`
+	Markdown          string            `json:"markdown"`
+	TopOpportunities  []OpportunityItem `json:"top_opportunities"`
+	CriticalAlerts    []PainPointItem   `json:"critical_alerts"`
+}
+
+func (s *Service) GetWeeklyDigest(ctx context.Context, _ *connect.Request[GetWeeklyDigestRequest]) (*connect.Response[GetWeeklyDigestResponse], error) {
+	oppResp, err := s.ListOpportunities(ctx, connect.NewRequest(&ListOpportunitiesRequest{MinScore: 0}))
+	if err != nil {
+		return nil, err
+	}
+	ppResp, err := s.ListPainPoints(ctx, connect.NewRequest(&ListPainPointsRequest{UrgencyLevel: "critical"}))
+	if err != nil {
+		return nil, err
+	}
+
+	topOpps := oppResp.Msg.Opportunities
+	if len(topOpps) > 10 {
+		topOpps = topOpps[:10]
+	}
+	alerts := ppResp.Msg.PainPoints
+	if len(alerts) > 10 {
+		alerts = alerts[:10]
+	}
+
+	var md strings.Builder
+	md.WriteString("# Weekly Research & Opportunity Digest\n")
+	md.WriteString("Generated: " + time.Now().Format("2006-01-02 15:04") + "\n\n")
+	md.WriteString("## Top Emerging Opportunities\n")
+	if len(topOpps) == 0 {
+		md.WriteString("- No scored opportunities yet.\n")
+	} else {
+		for i, o := range topOpps {
+			md.WriteString("- **" + o.Title + "** (Score: " +
+				strings.TrimRight(strings.TrimRight(
+					func(v float64) string { return jsonNumber(v) }(o.OpportunityScore), "0"), ".") +
+				"/100 | " + o.Industry + ")\n")
+			md.WriteString("  - Buyer: " + o.TargetCustomer + "\n")
+			md.WriteString("  - Bottom Line: " + o.BottomLine + "\n")
+			_ = i
+		}
+	}
+
+	md.WriteString("\n## Critical Regulatory & Pain Signals\n")
+	if len(alerts) == 0 {
+		md.WriteString("- No critical alerts recorded.\n")
+	} else {
+		for _, a := range alerts {
+			md.WriteString("- **" + a.PainPoint + "** (" + a.SourceName + ")\n")
+			if a.RegulatoryTrigger != "" {
+				md.WriteString("  - Trigger: " + a.RegulatoryTrigger + "\n")
+			}
+			md.WriteString("  - Source: " + a.DocumentURL + "\n")
+		}
+	}
+
+	return connect.NewResponse(&GetWeeklyDigestResponse{
+		GeneratedAt:      time.Now().Format(time.RFC3339),
+		Markdown:         md.String(),
+		TopOpportunities: topOpps,
+		CriticalAlerts:   alerts,
+	}), nil
+}
+
+func jsonNumber(v float64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 func (s *Service) ListSources(ctx context.Context, _ *connect.Request[ListSourcesRequest]) (*connect.Response[ListSourcesResponse], error) {

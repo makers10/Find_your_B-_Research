@@ -246,6 +246,9 @@ export const rpc = {
   listSources: () =>
     callConnect<Record<string, never>, { sources: SourceStatusItem[] }>("ListSources", {}),
 
+  getWeeklyDigest: () =>
+    callConnect<Record<string, never>, { generated_at: string; markdown: string }>("GetWeeklyDigest", {}),
+
   triggerCrawl: (force = false) =>
     callConnect<{ force: boolean }, { status: string; sources_checked: number; new_documents: number; new_pain_points: number; message: string }>(
       "TriggerCrawl",

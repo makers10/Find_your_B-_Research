@@ -2,14 +2,34 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, Layers } from "lucide-react";
+import { ArrowRight, CheckCircle2, Download, Layers } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { OpportunityItem, rpc } from "@/lib/rpc";
 
 export default function OpportunityDiscoveryPage() {
   const [opportunities, setOpportunities] = useState<OpportunityItem[]>([]);
   const [minScore, setMinScore] = useState(0);
+  const [exporting, setExporting] = useState(false);
+
+  async function handleExportDigest() {
+    setExporting(true);
+    try {
+      const res = await rpc.getWeeklyDigest();
+      const blob = new Blob([res.markdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `weekly-digest-${new Date().toISOString().slice(0, 10)}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore if offline/unauthenticated
+    } finally {
+      setExporting(false);
+    }
+  }
 
   useEffect(() => {
     rpc.listOpportunities({ min_score: minScore })
@@ -27,16 +47,22 @@ export default function OpportunityDiscoveryPage() {
           </p>
         </div>
 
-        <select
-          value={minScore}
-          onChange={(e) => setMinScore(Number(e.target.value))}
-          aria-label="Filter opportunities by minimum score"
-          className="h-9 rounded-md border border-input bg-card px-3 text-xs focus:border-primary focus:outline-none"
-        >
-          <option value={0}>All Scores (0+)</option>
-          <option value={60}>Strong (60+)</option>
-          <option value={80}>Elite (80+)</option>
-        </select>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={handleExportDigest} disabled={exporting}>
+            <Download className="h-3.5 w-3.5" />
+            {exporting ? "Exporting..." : "Weekly Digest (.md)"}
+          </Button>
+          <select
+            value={minScore}
+            onChange={(e) => setMinScore(Number(e.target.value))}
+            aria-label="Filter opportunities by minimum score"
+            className="h-9 rounded-md border border-input bg-card px-3 text-xs focus:border-primary focus:outline-none"
+          >
+            <option value={0}>All Scores (0+)</option>
+            <option value={60}>Strong (60+)</option>
+            <option value={80}>Elite (80+)</option>
+          </select>
+        </div>
       </div>
 
       {opportunities.length === 0 ? (

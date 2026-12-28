@@ -60,3 +60,18 @@ func TestJaccardSimilarityForCrossSourceClustering(t *testing.T) {
 		t.Fatalf("expected < 0.40 similarity for unrelated opportunities, got %.2f", sim)
 	}
 }
+
+func TestAIHallucinationGrounding(t *testing.T) {
+	source := "Mid-market treasury teams reconcile 42% of cross-border Nostro statements manually. Stripe and Wise are building automated rails."
+	if !isQuoteGrounded("reconcile 42% of cross-border Nostro statements manually", source) {
+		t.Fatal("expected exact quote to be grounded")
+	}
+	if isQuoteGrounded("quantum blockchain drones save 99% of hospital surgery costs", source) {
+		t.Fatal("expected fabricated quote not to be grounded")
+	}
+
+	orgs := filterMentionedOrgs([]string{"Stripe", "Wise", "HallucinatedCorp"}, source)
+	if len(orgs) != 2 || orgs[0] != "Stripe" || orgs[1] != "Wise" {
+		t.Fatalf("expected only Stripe and Wise, got %+v", orgs)
+	}
+}

@@ -194,6 +194,9 @@ func (c *Collector) RunDueSources(ctx context.Context, force bool) (*CrawlSummar
 	if summary.SourcesChecked == 0 && !force {
 		summary.SkippedReason = "All active sources are within their 6h/24h cooldown or paused by policy"
 	}
+	// Prune old crawl_history (>90 days) to respect storage retention limits.
+	_, _ = c.pool.Exec(ctx, `DELETE FROM crawl_history WHERE started_at < NOW() - INTERVAL '90 days'`)
+
 	return summary, nil
 }
 
@@ -377,7 +380,11 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 			}
 			if strings.TrimSpace(pp.EvidenceQuote) == "" {
 				pp.EvidenceQuote = truncate(strings.TrimSpace(text), 240)
+			} else if !isQuoteGrounded(pp.EvidenceQuote, text) && normalizeClaimType(pp.ClaimType) == "fact" {
+				// Downgrade ungrounded paraphrases from "fact" to "inference" to prevent hallucination.
+				pp.ClaimType = "inference"
 			}
+			pp.ActiveOrganizations = filterMentionedOrgs(pp.ActiveOrganizations, text)
 			emb, _ := c.aiClient.CreateEmbedding(ctx, pp.PainPoint+" "+pp.CostCenter)
 			prepared = append(prepared, preparedPP{pp: pp, emb: emb})
 		}
@@ -877,6 +884,52 @@ func tokenize(s string) map[string]bool {
 		}
 	}
 	return out
+}
+
+func isQuoteGrounded(quote, sourceText string) bool {
+	q := strings.ToLower(strings.TrimSpace(quote))
+	s := strings.ToLower(sourceText)
+	if q == "" || s == "" {
+		return false
+	}
+	if strings.Contains(s, q) {
+		return true
+	}
+	// Check if at least 60% of 4+ char words in quote appear in sourceText.
+	words := strings.Fields(q)
+	total, matched := 0, 0
+	for _, w := range words {
+		w = strings.Trim(w, ".,:;!?\"'()-")
+		if len(w) < 4 {
+			continue
+		}
+		total++
+		if strings.Contains(s, w) {
+			matched++
+		}
+	}
+	return total > 0 && float64(matched)/float64(total) >= 0.60
+}
+
+func filterMentionedOrgs(orgs []string, sourceText string) []string {
+	if len(orgs) == 0 {
+		return nil
+	}
+	s := strings.ToLower(sourceText)
+	var verified []string
+	seen := make(map[string]bool)
+	for _, org := range orgs {
+		clean := strings.TrimSpace(org)
+		if len(clean) < 2 {
+			continue
+		}
+		lower := strings.ToLower(clean)
+		if !seen[lower] && strings.Contains(s, lower) {
+			seen[lower] = true
+			verified = append(verified, clean)
+		}
+	}
+	return verified
 }
 
 func normalizeURL(raw string) string {
