@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CostCenterStat, PainPointItem, rpc } from "@/lib/rpc";
+import { safeExternalUrl } from "@/lib/utils";
 import type * as echarts from "echarts";
 
 export default function PainPointExplorerPage() {
@@ -153,7 +154,7 @@ export default function PainPointExplorerPage() {
                   <span>
                     Buyer: <strong className="text-foreground">{selected.buyer_persona}</strong>
                   </span>
-                  <a href={selected.document_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
+                  <a href={safeExternalUrl(selected.document_url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                     {selected.document_title} <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>
@@ -187,6 +188,7 @@ export default function PainPointExplorerPage() {
             <select
               value={urgency}
               onChange={(e) => setUrgency(e.target.value)}
+              aria-label="Filter by urgency level"
               className="h-8 rounded-md border border-input bg-background px-3 text-xs focus:border-primary focus:outline-none"
             >
               <option value="">All Urgency</option>
@@ -218,8 +220,15 @@ export default function PainPointExplorerPage() {
                 painPoints.map((pp) => (
                   <TableRow
                     key={pp.id}
+                    tabIndex={0}
                     onClick={() => setSelected(pp)}
-                    className={`cursor-pointer ${selected?.id === pp.id ? "bg-accent" : ""}`}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelected(pp);
+                      }
+                    }}
+                    className={`cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/50 ${selected?.id === pp.id ? "bg-accent" : ""}`}
                   >
                     <TableCell className="max-w-md font-medium">{pp.pain_point}</TableCell>
                     <TableCell className="text-muted-foreground">{pp.cost_center}</TableCell>

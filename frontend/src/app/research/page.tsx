@@ -8,6 +8,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { DocumentItem, rpc } from "@/lib/rpc";
+import { safeExternalUrl } from "@/lib/utils";
 
 export default function ResearchMonitorPage() {
   const [docs, setDocs] = useState<DocumentItem[]>([]);
@@ -170,7 +171,7 @@ export default function ResearchMonitorPage() {
               </div>
 
               <a
-                href={selected.url}
+                href={safeExternalUrl(selected.url)}
                 target="_blank"
                 rel="noreferrer"
                 className={buttonVariants({ className: "w-full" })}

@@ -48,7 +48,7 @@ func main() {
 	)
 	col := collector.New(pool, aiClient, cfg.RequestDelayMS, cfg.CrawlerContactEmail)
 
-	// Polite background scheduler: checks every 1 hour which sources have passed their 6h/24h cooldown.
+	// Polite background scheduler: checks every 1 hour which sources have passed their 1-week cooldown.
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
@@ -74,20 +74,21 @@ func main() {
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
-
-		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3030", "http://127.0.0.1:3030", "http://localhost:4000", "http://127.0.0.1:4000"},
+		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3001", "http://127.0.0.1:3001", "http://localhost:3030", "http://127.0.0.1:3030", "http://localhost:4000", "http://127.0.0.1:4000"},
 		AllowedMethods:   []string{"GET", "POST", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Connect-Protocol-Version", "Connect-Timeout-Ms"},
 		AllowCredentials: true,
 		MaxAge:           300,
 	}))
 
-	svc := rpc.NewService(pool, col)
+	svc := rpc.NewService(pool, col, cfg.APIAuthToken)
 	svc.Mount(r)
 
 	srv := &http.Server{
-		Addr:    ":" + cfg.Port,
-		Handler: h2c.NewHandler(r, &http2.Server{}),
+		Addr:              ":" + cfg.Port,
+		Handler:           h2c.NewHandler(r, &http2.Server{}),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {

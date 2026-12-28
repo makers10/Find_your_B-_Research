@@ -18,6 +18,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { GetOverviewResponse, OpportunityItem, rpc } from "@/lib/rpc";
+import { safeExternalUrl } from "@/lib/utils";
 import type * as echarts from "echarts";
 
 export default function OverviewDashboardPage() {
@@ -227,7 +228,7 @@ export default function OverviewDashboardPage() {
                       {d.source_name} • {d.published_at}
                     </div>
                   </div>
-                  <a href={d.url} target="_blank" rel="noreferrer" className="shrink-0 text-primary hover:underline">
+                  <a href={safeExternalUrl(d.url)} target="_blank" rel="noreferrer" aria-label={`Open ${d.title}`} className="shrink-0 text-primary hover:underline">
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>

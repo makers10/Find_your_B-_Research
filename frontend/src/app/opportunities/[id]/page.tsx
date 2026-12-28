@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { OpportunityItem, PainPointItem, rpc } from "@/lib/rpc";
+import { safeExternalUrl } from "@/lib/utils";
 import type * as echarts from "echarts";
 
 export default function OpportunityDetailPage() {
@@ -38,6 +39,11 @@ export default function OpportunityDetailPage() {
       })
       .catch(() => {});
   }, [params.id]);
+
+  function jumpToSection(id: string) {
+    setSection(id);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   const gaugeOption: echarts.EChartsOption = useMemo(() => {
     const score = Math.round(opp?.opportunity_score ?? 0);
@@ -120,7 +126,8 @@ export default function OpportunityDetailPage() {
           ].map((item) => (
             <button
               key={item.id}
-              onClick={() => setSection(item.id)}
+              type="button"
+              onClick={() => jumpToSection(item.id)}
               className={`flex w-full items-center justify-between rounded-xl border px-4 py-2.5 text-left text-xs font-medium transition ${
                 section === item.id
                   ? "border-primary/50 bg-accent text-accent-foreground"
@@ -134,7 +141,8 @@ export default function OpportunityDetailPage() {
         </aside>
 
         <div className="space-y-5 lg:col-span-9">
-          <Card>
+          {/* Overview Card (shown in all tabs) */}
+          <Card id="overview">
             <CardContent className="pt-6">
               <div className="flex flex-col items-center gap-6 md:flex-row">
                 <div className="w-48 shrink-0 text-center">
@@ -151,107 +159,129 @@ export default function OpportunityDetailPage() {
                   </Badge>
                   <h1 className="text-xl font-bold">{opp.title}</h1>
                   <p className="text-xs leading-relaxed text-muted-foreground">{opp.summary}</p>
-
-                  {opp.blind_spots.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      {opp.blind_spots.map((b, i) => (
-                        <div key={i} className="flex items-start gap-2 text-xs text-primary">
-                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                          <span>
-                            <strong>Blind Spot:</strong> {b}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2 pt-1 text-xs text-muted-foreground">
-                    <Target className="h-3.5 w-3.5 text-primary" />
-                    <span>
-                      <strong className="text-foreground">Start here:</strong> Validate {opp.target_customer} willingness to pay against{" "}
-                      {opp.competition_gap_note || "incumbent tools"}.
-                    </span>
-                  </div>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
-            <CardContent className="pt-6">
-              <div className="border-l-2 border-primary pl-4">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-primary">The Bottom Line</div>
-                <p className="mt-1.5 text-sm leading-relaxed">{opp.bottom_line}</p>
-              </div>
-            </CardContent>
-          </Card>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-[11px] uppercase tracking-wider text-muted-foreground">Market Size / Signal</CardTitle>
-              </CardHeader>
-              <CardContent className="text-base font-bold text-primary">
-                {opp.market_size_note || "Verified Signal"}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-[11px] uppercase tracking-wider text-muted-foreground">Business Model</CardTitle>
-              </CardHeader>
-              <CardContent className="text-base font-bold text-emerald-500">
-                {opp.business_model}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-[11px] uppercase tracking-wider text-muted-foreground">Independent Sources</CardTitle>
-              </CardHeader>
-              <CardContent className="flex items-center gap-1.5 text-base font-bold">
-                <Layers className="h-4 w-4 text-primary" /> {opp.source_count} report(s)
-              </CardContent>
-            </Card>
-          </div>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm">
-                Score Breakdown: S = Σ(Wᵢ · Rᵢ) / 5 = {opp.opportunity_score.toFixed(1)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {factors.map((f) => (
-                  <div key={f.label} className="rounded-xl border border-border bg-muted/40 p-3.5">
-                    <div className="mb-2 flex items-center justify-between text-xs">
-                      <span className="text-muted-foreground">
-                        {f.label} <span className="opacity-70">(W={f.w})</span>
-                      </span>
-                      <span className="font-semibold text-primary">R = {f.r.toFixed(1)} / 5</span>
-                    </div>
-                    <Progress value={(f.r / 5) * 100} className="h-1.5" />
+          {/* Executive Summary & Thesis */}
+          {(tab === "analysis" || tab === "summary") && (
+            <>
+              <Card>
+                <CardContent className="pt-6">
+                  <div className="border-l-2 border-primary pl-4">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-primary">The Bottom Line</div>
+                    <p className="mt-1.5 text-sm leading-relaxed">{opp.bottom_line}</p>
                   </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+                </CardContent>
+              </Card>
 
-          <Card>
+              <div id="model" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-[11px] uppercase tracking-wider text-muted-foreground">Market Size / Signal</CardTitle>
+                  </CardHeader>
+                  <CardContent className="text-base font-bold text-primary">
+                    {opp.market_size_note || "Verified Signal"}
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-[11px] uppercase tracking-wider text-muted-foreground">Business Model</CardTitle>
+                  </CardHeader>
+                  <CardContent className="text-base font-bold text-emerald-500">
+                    {opp.business_model}
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-[11px] uppercase tracking-wider text-muted-foreground">Independent Sources</CardTitle>
+                  </CardHeader>
+                  <CardContent className="flex items-center gap-1.5 text-base font-bold">
+                    <Layers className="h-4 w-4 text-primary" /> {opp.source_count} report(s)
+                  </CardContent>
+                </Card>
+              </div>
+            </>
+          )}
+
+          {/* Action Plan & Blind Spots */}
+          {(tab === "analysis" || tab === "action") && (
+            <Card id="blindspots">
+              <CardHeader>
+                <CardTitle className="text-sm">Validation Action Plan &amp; Blind Spots</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/40 p-3.5">
+                  <Target className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                  <div>
+                    <strong>Next Step:</strong> Validate <strong>{opp.target_customer}</strong> willingness to pay against{" "}
+                    {opp.competition_gap_note || "incumbent tools"} with solution: <strong>{opp.potential_solution}</strong>.
+                  </div>
+                </div>
+                {opp.blind_spots.length > 0 && (
+                  <div className="space-y-1.5">
+                    {opp.blind_spots.map((b, i) => (
+                      <div key={i} className="flex items-start gap-2 text-primary">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          <strong>Blind Spot:</strong> {b}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Scoring Breakdown */}
+          {tab === "analysis" && (
+            <Card id="scoring">
+              <CardHeader>
+                <CardTitle className="text-sm">
+                  Score Breakdown: S = Σ(Wᵢ · Rᵢ) / 5 = {opp.opportunity_score.toFixed(1)}
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {factors.map((f) => (
+                    <div key={f.label} className="rounded-xl border border-border bg-muted/40 p-3.5">
+                      <div className="mb-2 flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">
+                          {f.label} <span className="opacity-70">(W={f.w})</span>
+                        </span>
+                        <span className="font-semibold text-primary">R = {f.r.toFixed(1)} / 5</span>
+                      </div>
+                      <Progress value={(f.r / 5) * 100} className="h-1.5" />
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Evidence */}
+          <Card id="evidence">
             <CardHeader>
               <CardTitle className="text-sm">Supporting Evidence &amp; Original Reports</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              {evidence.map((ev) => (
-                <div key={ev.id} className="rounded-xl border border-border bg-muted/40 p-4 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Badge variant="outline">{ev.source_name}</Badge>
-                    <a href={ev.document_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
-                      <FileText className="h-3.5 w-3.5" /> {ev.document_title} <ExternalLink className="h-3 w-3" />
-                    </a>
+              {evidence.length === 0 ? (
+                <div className="text-xs text-muted-foreground">No linked pain-point quotes yet.</div>
+              ) : (
+                evidence.map((ev) => (
+                  <div key={ev.id} className="rounded-xl border border-border bg-muted/40 p-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge variant="outline">{ev.source_name}</Badge>
+                      <a href={safeExternalUrl(ev.document_url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
+                        <FileText className="h-3.5 w-3.5" /> {ev.document_title} <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                    <p className="mt-2 italic text-muted-foreground">&ldquo;{ev.evidence_quote}&rdquo;</p>
                   </div>
-                  <p className="mt-2 italic text-muted-foreground">&ldquo;{ev.evidence_quote}&rdquo;</p>
-                </div>
-              ))}
+                ))
+              )}
             </CardContent>
           </Card>
         </div>

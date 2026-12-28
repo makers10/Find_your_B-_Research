@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -66,6 +67,14 @@ type Collector struct {
 	httpClient   *http.Client
 	requestDelay time.Duration
 	userAgent    string
+	runMu        sync.Mutex
+	robotsCache  map[string]robotsPolicy
+	robotsMu     sync.Mutex
+}
+
+type robotsPolicy struct {
+	disallows  []string
+	crawlDelay int
 }
 
 func New(pool *pgxpool.Pool, aiClient *ai.Client, requestDelayMS int, contactEmail string) *Collector {
@@ -78,7 +87,17 @@ func New(pool *pgxpool.Pool, aiClient *ai.Client, requestDelayMS int, contactEma
 		httpClient:   &http.Client{Timeout: 30 * time.Second},
 		requestDelay: time.Duration(requestDelayMS) * time.Millisecond,
 		userAgent:    fmt.Sprintf("ResearchIntelBot/1.0 (+mailto:%s)", contactEmail),
+		robotsCache:  make(map[string]robotsPolicy),
 	}
+}
+
+// TryLockRun exposes non-blocking lock acquisition for concurrency tests and crawl guards.
+func (c *Collector) TryLockRun() bool {
+	return c.runMu.TryLock()
+}
+
+func (c *Collector) UnlockRun() {
+	c.runMu.Unlock()
 }
 
 func (c *Collector) politeSleep(ctx context.Context, delaySeconds int) {
@@ -96,6 +115,14 @@ func (c *Collector) politeSleep(ctx context.Context, delaySeconds int) {
 
 // RunDueSources crawls active sources whose cooldown and 429/403 policies allow access.
 func (c *Collector) RunDueSources(ctx context.Context, force bool) (*CrawlSummary, error) {
+	if !c.runMu.TryLock() {
+		return &CrawlSummary{SkippedReason: "Crawl already in progress"}, nil
+	}
+	defer c.runMu.Unlock()
+
+	c.robotsMu.Lock()
+	c.robotsCache = make(map[string]robotsPolicy)
+	c.robotsMu.Unlock()
 	rows, err := c.pool.Query(ctx, `
 		SELECT s.id, s.name, s.slug, s.domain, s.source_type, s.fetch_mode, s.feed_url, s.base_url,
 		       s.crawl_interval_hours, s.last_crawled_at,
@@ -142,11 +169,13 @@ func (c *Collector) RunDueSources(ctx context.Context, force bool) (*CrawlSummar
 		}
 
 		summary.SourcesChecked++
-		docs, analyses := c.crawlSource(ctx, s)
+		docs, analyses, ok := c.crawlSource(ctx, s)
 		summary.NewDocuments += docs
 		summary.NewPainPoints += analyses
 
-		_, _ = c.pool.Exec(ctx, `UPDATE sources SET last_crawled_at = NOW() WHERE id = $1`, s.ID)
+		if ok {
+			_, _ = c.pool.Exec(ctx, `UPDATE sources SET last_crawled_at = NOW() WHERE id = $1`, s.ID)
+		}
 	}
 
 	if summary.SourcesChecked == 0 && !force {
@@ -162,7 +191,7 @@ type discoveredLink struct {
 	PublishedAt time.Time
 }
 
-func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, int) {
+func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, int, bool) {
 	startedAt := time.Now()
 	var historyID int64
 	_ = c.pool.QueryRow(ctx, `
@@ -188,7 +217,7 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 		if !allowed {
 			log.Printf("[robots] %s disallowed %s", s.Name, s.FeedURL)
 			finishHistory("blocked_robots", 0, 0, 0, errRobotsDenied.Error())
-			return 0, 0
+			return 0, 0, true
 		}
 		if robotsDelay > effectiveDelay {
 			effectiveDelay = robotsDelay
@@ -209,14 +238,17 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 		switch {
 		case errors.Is(err, errNotModified):
 			finishHistory("not_modified", http.StatusNotModified, 0, 0, "")
+			return 0, 0, true
 		case errors.Is(err, errRateLimited):
 			finishHistory("rate_limited", http.StatusTooManyRequests, 0, 0, err.Error())
+			return 0, 0, false
 		case errors.Is(err, errForbidden):
 			finishHistory("forbidden", http.StatusForbidden, 0, 0, err.Error())
+			return 0, 0, true
 		default:
 			finishHistory("failed", httpStatus, 0, 0, err.Error())
+			return 0, 0, false
 		}
-		return 0, 0
 	}
 
 	if len(links) > 40 {
@@ -271,11 +303,11 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 		text, repETag, repLastMod, code, err := c.fetchAndExtractText(ctx, s.ID, item.URL)
 		if errors.Is(err, errRateLimited) {
 			finishHistory("rate_limited", http.StatusTooManyRequests, newReports, newAnalyses, err.Error())
-			return newReports, newAnalyses
+			return newReports, newAnalyses, false
 		}
 		if errors.Is(err, errForbidden) {
 			finishHistory("forbidden", http.StatusForbidden, newReports, newAnalyses, err.Error())
-			return newReports, newAnalyses
+			return newReports, newAnalyses, true
 		}
 		if err != nil || len(strings.TrimSpace(text)) < 200 {
 			text = item.Snippet
@@ -382,7 +414,7 @@ func (c *Collector) crawlSource(ctx context.Context, s SourceWithPolicy) (int, i
 	}
 
 	finishHistory("success", httpStatus, newReports, newAnalyses, "")
-	return newReports, newAnalyses
+	return newReports, newAnalyses, true
 }
 
 func (c *Collector) doConditionalGet(ctx context.Context, sourceID int64, targetURL, etag, lastMod string) (*http.Response, error) {
@@ -605,47 +637,57 @@ func (c *Collector) checkRobots(ctx context.Context, baseURL, targetURL string) 
 	if err != nil {
 		return true, 0
 	}
-	robotsURL := fmt.Sprintf("%s://%s/robots.txt", u.Scheme, u.Host)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, robotsURL, nil)
-	if err != nil {
-		return true, 0
-	}
-	req.Header.Set("User-Agent", c.userAgent)
-	resp, err := c.httpClient.Do(req)
-	if err != nil || resp.StatusCode >= 400 {
-		return true, 0
-	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	tParsed, err := url.Parse(targetURL)
 	if err != nil {
 		return true, 0
 	}
 
-	inWildcard := false
-	crawlDelay := 0
-	for _, line := range strings.Split(string(body), "\n") {
-		line = strings.TrimSpace(line)
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "user-agent:") {
-			agent := strings.TrimSpace(strings.TrimPrefix(lower, "user-agent:"))
-			inWildcard = agent == "*"
-		} else if inWildcard && strings.HasPrefix(lower, "disallow:") {
-			rule := strings.TrimSpace(line[len("disallow:"):])
-			if rule == "/" {
-				return false, crawlDelay
-			}
-			if rule != "" && strings.HasPrefix(tParsed.Path, rule) {
-				return false, crawlDelay
-			}
-		} else if inWildcard && strings.HasPrefix(lower, "crawl-delay:") {
-			if sec, err := strconv.Atoi(strings.TrimSpace(line[len("crawl-delay:"):])); err == nil && sec > crawlDelay {
-				crawlDelay = sec
+	c.robotsMu.Lock()
+	pol, cached := c.robotsCache[u.Host]
+	c.robotsMu.Unlock()
+
+	if !cached {
+		robotsURL := fmt.Sprintf("%s://%s/robots.txt", u.Scheme, u.Host)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, robotsURL, nil)
+		if err == nil {
+			req.Header.Set("User-Agent", c.userAgent)
+			resp, err := c.httpClient.Do(req)
+			if err == nil && resp.StatusCode < 400 {
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+				resp.Body.Close()
+				inWildcard := false
+				for _, line := range strings.Split(string(body), "\n") {
+					line = strings.TrimSpace(line)
+					lower := strings.ToLower(line)
+					if strings.HasPrefix(lower, "user-agent:") {
+						agent := strings.TrimSpace(strings.TrimPrefix(lower, "user-agent:"))
+						inWildcard = agent == "*"
+					} else if inWildcard && strings.HasPrefix(lower, "disallow:") {
+						rule := strings.TrimSpace(line[len("disallow:"):])
+						if rule != "" {
+							pol.disallows = append(pol.disallows, rule)
+						}
+					} else if inWildcard && strings.HasPrefix(lower, "crawl-delay:") {
+						if sec, err := strconv.Atoi(strings.TrimSpace(line[len("crawl-delay:"):])); err == nil && sec > pol.crawlDelay {
+							pol.crawlDelay = sec
+						}
+					}
+				}
+			} else if resp != nil {
+				resp.Body.Close()
 			}
 		}
+		c.robotsMu.Lock()
+		c.robotsCache[u.Host] = pol
+		c.robotsMu.Unlock()
 	}
-	return true, crawlDelay
+
+	for _, rule := range pol.disallows {
+		if rule == "/" || strings.HasPrefix(tParsed.Path, rule) {
+			return false, pol.crawlDelay
+		}
+	}
+	return true, pol.crawlDelay
 }
 
 func parseRetryAfter(val string) time.Duration {

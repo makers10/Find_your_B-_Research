@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -18,10 +19,26 @@ import (
 type Service struct {
 	pool      *pgxpool.Pool
 	collector *collector.Collector
+	authToken string
 }
 
-func NewService(pool *pgxpool.Pool, col *collector.Collector) *Service {
-	return &Service{pool: pool, collector: col}
+func NewService(pool *pgxpool.Pool, col *collector.Collector, authToken string) *Service {
+	return &Service{pool: pool, collector: col, authToken: strings.TrimSpace(authToken)}
+}
+
+func (s *Service) authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.authToken == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(s.authToken)) != 1 {
+			http.Error(w, `{"code":"unauthenticated","message":"missing or invalid bearer token"}`, http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type jsonCodec struct{}
@@ -39,17 +56,20 @@ func (s *Service) Mount(r chi.Router) {
 	const prefix = "/intelligence.v1.IntelligenceService"
 	codecOpt := connect.WithCodec(&jsonCodec{})
 
-	r.Handle(prefix+"/GetOverview", connect.NewUnaryHandler(prefix+"/GetOverview", s.GetOverview, codecOpt))
-	r.Handle(prefix+"/ListDocuments", connect.NewUnaryHandler(prefix+"/ListDocuments", s.ListDocuments, codecOpt))
-	r.Handle(prefix+"/ListPainPoints", connect.NewUnaryHandler(prefix+"/ListPainPoints", s.ListPainPoints, codecOpt))
-	r.Handle(prefix+"/ListOpportunities", connect.NewUnaryHandler(prefix+"/ListOpportunities", s.ListOpportunities, codecOpt))
-	r.Handle(prefix+"/GetOpportunityDetail", connect.NewUnaryHandler(prefix+"/GetOpportunityDetail", s.GetOpportunityDetail, codecOpt))
-	r.Handle(prefix+"/GetCrossSourceGraph", connect.NewUnaryHandler(prefix+"/GetCrossSourceGraph", s.GetCrossSourceGraph, codecOpt))
-	r.Handle(prefix+"/TriggerCrawl", connect.NewUnaryHandler(prefix+"/TriggerCrawl", s.TriggerCrawl, codecOpt))
-
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	})
+
+	r.Group(func(pr chi.Router) {
+		pr.Use(s.authMiddleware)
+		pr.Handle(prefix+"/GetOverview", connect.NewUnaryHandler(prefix+"/GetOverview", s.GetOverview, codecOpt))
+		pr.Handle(prefix+"/ListDocuments", connect.NewUnaryHandler(prefix+"/ListDocuments", s.ListDocuments, codecOpt))
+		pr.Handle(prefix+"/ListPainPoints", connect.NewUnaryHandler(prefix+"/ListPainPoints", s.ListPainPoints, codecOpt))
+		pr.Handle(prefix+"/ListOpportunities", connect.NewUnaryHandler(prefix+"/ListOpportunities", s.ListOpportunities, codecOpt))
+		pr.Handle(prefix+"/GetOpportunityDetail", connect.NewUnaryHandler(prefix+"/GetOpportunityDetail", s.GetOpportunityDetail, codecOpt))
+		pr.Handle(prefix+"/GetCrossSourceGraph", connect.NewUnaryHandler(prefix+"/GetCrossSourceGraph", s.GetCrossSourceGraph, codecOpt))
+		pr.Handle(prefix+"/TriggerCrawl", connect.NewUnaryHandler(prefix+"/TriggerCrawl", s.TriggerCrawl, codecOpt))
 	})
 }
 

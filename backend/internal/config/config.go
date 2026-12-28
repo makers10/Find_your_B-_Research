@@ -16,6 +16,7 @@ type Config struct {
 	CrawlIntervalHours       int
 	RequestDelayMS           int
 	CrawlerContactEmail      string
+	APIAuthToken             string
 	Port                     string
 }
 
@@ -37,6 +38,7 @@ func Load() *Config {
 		CrawlIntervalHours:       getEnvInt("CRAWL_INTERVAL_HOURS", 168),
 		RequestDelayMS:           delay,
 		CrawlerContactEmail:      getEnv("CRAWLER_CONTACT_EMAIL", "research-bot@example.com"),
+		APIAuthToken:             getEnv("API_AUTH_TOKEN", ""),
 		Port:                     getEnv("PORT", "8080"),
 	}
 }

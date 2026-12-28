@@ -1,12 +1,18 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+const API_TOKEN = process.env.NEXT_PUBLIC_API_TOKEN || "";
 
 async function callConnect<TReq, TRes>(method: string, body: TReq): Promise<TRes> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Connect-Protocol-Version": "1",
+  };
+  if (API_TOKEN) {
+    headers.Authorization = `Bearer ${API_TOKEN}`;
+  }
+
   const res = await fetch(`${API_BASE}/intelligence.v1.IntelligenceService/${method}`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Connect-Protocol-Version": "1",
-    },
+    headers,
     body: JSON.stringify(body),
     cache: "no-store",
   });

@@ -1,0 +1,49 @@
+package collector
+
+import (
+	"testing"
+	"time"
+)
+
+func TestIsPaywalled(t *testing.T) {
+	if !isPaywalled("Please subscribe to continue reading this report.") {
+		t.Fatal("expected paywall detection for subscribe marker")
+	}
+	if !isPaywalled("Sign in to read the full article.") {
+		t.Fatal("expected paywall detection for sign in marker")
+	}
+	if isPaywalled(string(make([]byte, 3000))) {
+		t.Fatal("expected long full-text article not to trigger short paywall heuristic")
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	if d := parseRetryAfter("120"); d != 120*time.Second {
+		t.Fatalf("expected 120s, got %v", d)
+	}
+	if d := parseRetryAfter(""); d != time.Hour {
+		t.Fatalf("expected 1h default, got %v", d)
+	}
+}
+
+func TestNormalizeURLAndRunLock(t *testing.T) {
+	if got := normalizeURL(" https://example.com/a#section "); got != "https://example.com/a" {
+		t.Fatalf("unexpected normalized URL: %q", got)
+	}
+
+	c := New(nil, nil, 500, "test@example.com")
+	if c.requestDelay < 10*time.Second {
+		t.Fatalf("expected minimum 10s polite delay floor, got %v", c.requestDelay)
+	}
+	if !c.TryLockRun() {
+		t.Fatal("expected first TryLockRun to succeed")
+	}
+	if c.TryLockRun() {
+		t.Fatal("expected concurrent TryLockRun to fail while locked")
+	}
+	c.UnlockRun()
+	if !c.TryLockRun() {
+		t.Fatal("expected TryLockRun to succeed after UnlockRun")
+	}
+	c.UnlockRun()
+}

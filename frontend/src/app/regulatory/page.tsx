@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PainPointItem, rpc } from "@/lib/rpc";
+import { safeExternalUrl } from "@/lib/utils";
 import type * as echarts from "echarts";
 
 export default function RegulatoryIntelligencePage() {
@@ -133,7 +134,7 @@ export default function RegulatoryIntelligencePage() {
                       {it.regulatory_deadline && <Badge variant="outline">Deadline: {it.regulatory_deadline}</Badge>}
                     </div>
                   </div>
-                  <a href={it.document_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
+                  <a href={safeExternalUrl(it.document_url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                     Read Circular <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>
